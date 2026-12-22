@@ -1,4 +1,12 @@
 local_tools/
+bin/
+models/
+rife-ncnn-vulkan
+rife-ncnn-vulkan*
+rife-v*/
+rife-anime/
+realesrgan-ncnn-vulkan
+realesrgan-ncnn-vulkan*
 __pycache__/
 *.pyc
 *.log

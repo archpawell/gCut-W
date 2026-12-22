@@ -12,6 +12,7 @@ import copy
 import ctypes
 from datetime import datetime, timezone
 import hashlib
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -70,6 +71,8 @@ MANUAL_AUDIO_TRACK_KEYS = ('track2', 'track3', 'track4')
 AUDIO_TRACK_KEYS = ('track0', 'track2', 'track3', 'track4')
 ALL_TRACK_KEYS = ('track1', 'track0', 'track2', 'track3', 'track4')
 FADE_TRANSITIONS = ('fade_black', 'fade_white')
+TIMELINE_START_ID = '__TIMELINE_START__'
+TIMELINE_END_ID = '__TIMELINE_END__'
 SLIDE_TRANSITIONS = ('slide_left', 'slide_right', 'slide_up', 'slide_down')
 WHIP_TRANSITIONS = ('whip_left', 'whip_right', 'whip_up', 'whip_down')
 ZOOM_TRANSITIONS = ('zoom_in', 'zoom_out')
@@ -207,6 +210,7 @@ ALLOWED_MASTER_FORMATS = {'m4a', 'mp3', 'wav'}
 ALLOWED_MASTER_UPLOAD_EXTS = {'.m4a', '.mp3', '.wav', '.mp4', '.mov', '.mkv', '.aac', '.flac', '.ogg'}
 
 project_write_lock = threading.Lock()
+tags_catalog_lock = threading.Lock()
 audio_extract_jobs_lock = threading.Lock()
 audio_extract_jobs = {}
 interp_jobs_lock = threading.Lock()
@@ -224,6 +228,8 @@ ai_morph_inflight_locks = {}
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(APP_DIR, 'public')
 VERSION_FILE = os.path.join(APP_DIR, 'version.json')
+SESSION_CSRF_TOKEN = secrets.token_urlsafe(32)
+ALLOWED_LOOPBACK_HOSTS = {'localhost', '127.0.0.1', '::1'}
 LOG_FILE = (
     os.path.abspath(str(os.environ.get('GCUT_LOG_FILE')).strip())
     if str(os.environ.get('GCUT_LOG_FILE') or '').strip()
@@ -327,7 +333,7 @@ def setup_file_logging():
 
 def load_local_version_info():
     default_info = {
-        'version': '1.8.1',
+        'version': '1.9.3',
         'scheme': {'tiny': '+0.0.1', 'minor': '+0.1.0', 'major': '+1.0.0'},
         'changelog': [],
     }
@@ -336,7 +342,7 @@ def load_local_version_info():
             with open(VERSION_FILE, 'r', encoding='utf-8') as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                ver = str(data.get('version') or '1.8.1').lstrip('vV').strip() or '1.8.1'
+                ver = str(data.get('version') or '1.9.3').lstrip('vV').strip() or '1.9.3'
                 scheme = data.get('scheme') if isinstance(data.get('scheme'), dict) else default_info['scheme']
                 changelog = data.get('changelog') if isinstance(data.get('changelog'), list) else []
                 return {'version': ver, 'scheme': scheme, 'changelog': changelog}
@@ -415,6 +421,11 @@ PROJECTS_ROOT = (
     os.path.abspath(str(os.environ.get('GCUT_PROJECTS_ROOT')).strip())
     if str(os.environ.get('GCUT_PROJECTS_ROOT') or '').strip()
     else os.path.join(MONTAGE_ROOT, 'projects')
+)
+PROJECT_TAGS_FILE = (
+    os.path.join(os.path.dirname(PROJECTS_ROOT), 'project_tags.json')
+    if str(os.environ.get('GCUT_PROJECTS_ROOT') or '').strip()
+    else os.path.join(MONTAGE_ROOT, 'project_tags.json')
 )
 CUSTOM_FONTS_DIR = os.path.join(MONTAGE_ROOT, 'fonts')
 DOWNLOADS_DIR = os.path.join(HOME_DIR, 'Downloads')
@@ -1228,11 +1239,15 @@ def _extract_archive_to_dir(src_archive, extract_dir):
         with zipfile.ZipFile(src_archive, 'r') as zf:
             root_real = os.path.realpath(extract_dir)
             for info in zf.infolist():
+                # Reject symlinks inside ZIP archives to prevent link-escape attacks
+                mode = (info.external_attr >> 16) & 0o170000
+                if mode == 0o120000:
+                    continue
                 norm = info.filename.replace('\\', '/').lstrip('./')
                 if not norm or norm.startswith('__MACOSX/') or os.path.basename(norm).startswith('._'):
                     continue
                 parts = [p for p in norm.split('/') if p]
-                if any(p in ('.', '..') for p in parts):
+                if any(p in ('.', '..') or '\x00' in p for p in parts) or os.path.isabs(info.filename):
                     continue
                 dest = os.path.realpath(os.path.join(root_real, *parts))
                 if dest != root_real and not dest.startswith(root_real + os.sep):
@@ -1249,11 +1264,14 @@ def _extract_archive_to_dir(src_archive, extract_dir):
         root_real = os.path.realpath(extract_dir)
         with tarfile.open(src_archive, 'r:*') as tf:
             for member in tf.getmembers():
+                # Reject symlinks and hardlinks inside TAR archives
+                if member.issym() or member.islnk():
+                    continue
                 norm = (member.name or '').replace('\\', '/').lstrip('./')
                 if not norm or norm.startswith('__MACOSX/') or os.path.basename(norm).startswith('._'):
                     continue
                 parts = [p for p in norm.split('/') if p]
-                if any(p in ('.', '..') for p in parts) or os.path.isabs(member.name):
+                if any(p in ('.', '..') or '\x00' in p for p in parts) or os.path.isabs(member.name):
                     continue
                 dest = os.path.realpath(os.path.join(root_real, *parts))
                 if dest != root_real and not dest.startswith(root_real + os.sep):
@@ -1283,6 +1301,7 @@ def _extract_archive_to_dir(src_archive, extract_dir):
 def _scan_tree_for_tools(root_dir):
     found_files = []
     found_bundles = []
+    root_real = os.path.realpath(root_dir)
 
     def walk(cur, depth):
         if depth > 5 or not os.path.isdir(cur):
@@ -1294,13 +1313,21 @@ def _scan_tree_for_tools(root_dir):
         for entry in entries:
             if entry.name.startswith('.') or entry.name == '__MACOSX':
                 continue
+            try:
+                if entry.is_symlink():
+                    continue
+                ent_real = os.path.realpath(entry.path)
+                if ent_real != root_real and not ent_real.startswith(root_real + os.sep):
+                    continue
+            except Exception:
+                continue
             low = entry.name.lower()
-            if entry.is_dir(follow_symlinks=True):
+            if entry.is_dir(follow_symlinks=False):
                 if low.endswith('.vst3'):
                     found_bundles.append(entry.path)
                 else:
                     walk(entry.path, depth + 1)
-            elif entry.is_file(follow_symlinks=True):
+            elif entry.is_file(follow_symlinks=False):
                 if low.endswith('.vst3'):
                     found_bundles.append(entry.path)
                 else:
@@ -1574,50 +1601,282 @@ def _get_vulkan_gpu_args():
     return []
 
 
+def _is_valid_rife_model_dir(d):
+    if not d or not os.path.isdir(d):
+        return False
+    has_param = False
+    has_bin = False
+    try:
+        for entry in os.scandir(d):
+            if not entry.is_file():
+                continue
+            low = entry.name.lower()
+            if low.endswith('.param'):
+                has_param = True
+            elif low.endswith('.bin'):
+                has_bin = True
+            if has_param and has_bin:
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def _format_rife_missing_error(for_morph=False):
+    if not rife_path and not rife_model_dir:
+        base = 'RIFE AI engine selected, but rife-ncnn-vulkan and model files were not found.'
+    elif not rife_path:
+        base = 'RIFE AI engine selected, but the rife-ncnn-vulkan binary was not found.'
+    else:
+        base = 'RIFE AI engine selected, but valid RIFE model files (.param/.bin) were not found near {}.'.format(rife_path)
+    return (base + ' Switch AI Morph engine to Auto or FFmpeg.') if for_morph else base
+
+
+def _is_stashed_local_tool_relpath(rel_path):
+    norm = str(rel_path or '').replace('\\', '/').lstrip('./')
+    if not norm or norm.startswith('/') or '..' in norm.split('/') or ':' in norm:
+        return False
+    low = norm.lower()
+    return (
+        low.startswith('bin/')
+        or low.startswith('models/')
+        or low.startswith('rife')
+        or low.startswith('realesrgan')
+    )
+
+
+def find_git_binary():
+    found = shutil.which('git')
+    if found and os.path.isfile(found):
+        return found
+    if sys.platform == 'win32':
+        for cand in (
+            r'C:\Program Files\Git\cmd\git.exe',
+            r'C:\Program Files\Git\bin\git.exe',
+        ):
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
+def _restore_stashed_local_tools_if_missing(repo_dir=None):
+    target_dir = os.path.abspath(repo_dir or APP_DIR)
+    if not os.path.isdir(os.path.join(target_dir, '.git')):
+        return 0
+    git_bin = find_git_binary()
+    if not git_bin:
+        return 0
+    restored = 0
+    target_real = os.path.realpath(target_dir)
+    target_prefix = target_real + os.sep
+    try:
+        res_list = subprocess.run(
+            [git_bin, '-c', 'safe.directory=*', '-C', target_dir, 'stash', 'list', '--format=%gd%x09%s'],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=10,
+            check=False,
+            **_win_popen_kwargs(),
+        )
+        if res_list.returncode != 0:
+            return 0
+        lines = (res_list.stdout.decode('utf-8', errors='replace') or '').splitlines()
+        candidates = []
+        for line in lines:
+            if '\t' not in line:
+                continue
+            ref, subj = line.split('\t', 1)
+            ref = ref.strip()
+            subj = subj.strip()
+            if ref and 'gcut-auto-backup-' in subj:
+                candidates.append(ref)
+            if len(candidates) >= 10:
+                break
+        for stash_ref in candidates:
+            u_ref = '{}^3'.format(stash_ref)
+            chk = subprocess.run(
+                [git_bin, '-c', 'safe.directory=*', '-C', target_dir, 'rev-parse', '--verify', '--quiet', u_ref],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=10,
+                check=False,
+                **_win_popen_kwargs(),
+            )
+            if chk.returncode != 0:
+                continue
+            ls_res = subprocess.run(
+                [git_bin, '-c', 'safe.directory=*', '-C', target_dir, 'ls-tree', '-r', '-z', u_ref],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=15,
+                check=False,
+                **_win_popen_kwargs(),
+            )
+            if ls_res.returncode != 0:
+                continue
+            raw_entries = ls_res.stdout.split(b'\x00')
+            for raw in raw_entries:
+                if not raw or b'\t' not in raw:
+                    continue
+                meta_bytes, rel_bytes = raw.split(b'\t', 1)
+                meta_parts = meta_bytes.decode('utf-8', errors='replace').split()
+                if len(meta_parts) < 3 or meta_parts[1] != 'blob':
+                    continue
+                mode_str, _, sha_str = meta_parts[0], meta_parts[1], meta_parts[2]
+                rel_path = rel_bytes.decode('utf-8', errors='replace')
+                if not _is_stashed_local_tool_relpath(rel_path):
+                    continue
+                rel_parts = [p for p in rel_path.replace('\\', '/').split('/') if p and p != '.']
+                if not rel_parts or any(p == '..' for p in rel_parts):
+                    continue
+                dest_path = os.path.join(target_dir, *rel_parts)
+                dest_parent_real = os.path.realpath(os.path.dirname(dest_path))
+                if dest_parent_real != target_real and not dest_parent_real.startswith(target_prefix):
+                    continue
+                if os.path.exists(dest_path):
+                    continue
+                os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+                dest_real = os.path.realpath(dest_path)
+                if not dest_real.startswith(target_prefix):
+                    continue
+                blob_res = subprocess.run(
+                    [git_bin, '-c', 'safe.directory=*', '-C', target_dir, 'cat-file', 'blob', sha_str],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=60,
+                    check=False,
+                    **_win_popen_kwargs(),
+                )
+                if blob_res.returncode != 0:
+                    continue
+                tmp_file = '{}.tmp.{}.{}'.format(dest_path, os.getpid(), secrets.token_hex(4))
+                try:
+                    with open(tmp_file, 'wb') as f:
+                        f.write(blob_res.stdout)
+                    if mode_str == '100755':
+                        try:
+                            os.chmod(tmp_file, 0o755)
+                        except Exception:
+                            pass
+                    safe_replace(tmp_file, dest_path)
+                    restored += 1
+                finally:
+                    if os.path.exists(tmp_file):
+                        try:
+                            safe_unlink(tmp_file)
+                        except Exception:
+                            pass
+    except Exception:
+        pass
+    if restored > 0:
+        print('Restored {} stashed local tool file(s) from git stash backup.'.format(restored), flush=True)
+        if repo_dir is None:
+            refresh_tool_binaries(reprobe_hw=False)
+    return restored
+
+
 def find_rife_binary():
     env_path = str(os.environ.get('GCUT_RIFE_PATH') or '').strip()
     if env_path and os.path.isfile(env_path):
         return env_path
     exe_names = ('rife-ncnn-vulkan.exe', 'rife-ncnn-vulkan') if sys.platform == 'win32' else ('rife-ncnn-vulkan',)
     paths = get_local_tools_paths()
-    for d in (paths['binDir'], os.path.join(APP_DIR, 'bin'), APP_DIR):
-        for name in exe_names:
-            candidate = os.path.join(d, name)
+    app_bases = [paths['binDir'], os.path.join(APP_DIR, 'bin'), APP_DIR]
+    for base in app_bases:
+        for ename in exe_names:
+            candidate = os.path.join(base, ename)
             if os.path.isfile(candidate):
                 return candidate
+        if os.path.isdir(base):
+            try:
+                for entry in sorted(os.scandir(base), key=lambda e: e.name):
+                    if entry.is_dir() and entry.name.lower().startswith('rife'):
+                        for ename in exe_names:
+                            nested = os.path.join(entry.path, ename)
+                            if os.path.isfile(nested):
+                                return nested
+            except Exception:
+                pass
     return find_binary('rife-ncnn-vulkan')
 
 
 def find_rife_model_dir(rife_bin=None):
-    preferred = ('rife-v4.6', 'rife-v4.26', 'rife-v4.25', 'rife-v4', 'rife-anime')
+    preferred = (
+        'rife-v4.6', 'rife-v4.26', 'rife-v4.25', 'rife-v4.22',
+        'rife-v4.15', 'rife-v4', 'rife-anime', 'rife-HD', 'rife-UHD',
+    )
     env_dir = str(os.environ.get('GCUT_RIFE_MODEL_DIR') or '').strip()
     if env_dir and os.path.isdir(env_dir):
-        return env_dir
+        if _is_valid_rife_model_dir(env_dir):
+            return env_dir
+        try:
+            for name in preferred:
+                cand = os.path.join(env_dir, name)
+                if _is_valid_rife_model_dir(cand):
+                    return cand
+        except Exception:
+            pass
+    local_root = get_local_tools_paths()['root']
     search_roots = [
         get_local_tools_paths()['binDir'],
         os.path.join(APP_DIR, 'bin'),
         APP_DIR,
+        os.path.join(local_root, 'bin'),
+        local_root,
     ]
     local_app = os.environ.get('LOCALAPPDATA') or ''
     if local_app:
         search_roots.append(os.path.join(local_app, 'rife-ncnn-vulkan'))
     if rife_bin:
-        bin_dir = os.path.dirname(os.path.abspath(rife_bin))
-        search_roots.insert(0, bin_dir)
-        search_roots.insert(1, os.path.dirname(bin_dir))
+        abs_dir = os.path.dirname(os.path.abspath(rife_bin))
+        real_dir = os.path.dirname(os.path.realpath(rife_bin))
+        bin_roots = [
+            real_dir,
+            os.path.dirname(real_dir),
+            os.path.join(os.path.dirname(real_dir), 'share', 'rife-ncnn-vulkan'),
+            abs_dir,
+            os.path.dirname(abs_dir),
+        ]
+        for br in reversed(bin_roots):
+            if br and br not in search_roots:
+                search_roots.insert(0, br)
+    seen_roots = set()
     for root in search_roots:
-        if not root or not os.path.isdir(root):
+        if not root:
             continue
+        root_key = os.path.realpath(root)
+        if root_key in seen_roots or not os.path.isdir(root):
+            continue
+        seen_roots.add(root_key)
         for name in preferred:
             cand = os.path.join(root, name)
-            if os.path.isdir(cand):
+            if _is_valid_rife_model_dir(cand):
                 return cand
         try:
             for entry in sorted(os.scandir(root), key=lambda e: e.name):
-                if entry.is_dir() and entry.name.lower().startswith('rife'):
+                if not entry.is_dir() or not entry.name.lower().startswith('rife'):
+                    continue
+                if _is_valid_rife_model_dir(entry.path):
                     return entry.path
+                # Container folder (e.g. rife-ncnn-vulkan-20221029-macos/): check 1 level deeper
+                for name in preferred:
+                    nested = os.path.join(entry.path, name)
+                    if _is_valid_rife_model_dir(nested):
+                        return nested
+                try:
+                    for sub in sorted(os.scandir(entry.path), key=lambda e: e.name):
+                        if sub.is_dir() and sub.name.lower().startswith('rife') and _is_valid_rife_model_dir(sub.path):
+                            return sub.path
+                except Exception:
+                    pass
         except Exception:
             pass
+        if _is_valid_rife_model_dir(root):
+            return root
     return None
 
 
@@ -1646,8 +1905,14 @@ def find_realesrgan_model(bin_path=None):
     if env_dir:
         search_dirs.append(env_dir)
     if bin_path:
+        real_bdir = os.path.dirname(os.path.realpath(bin_path))
         bdir = os.path.dirname(os.path.abspath(bin_path))
-        search_dirs.extend([os.path.join(bdir, 'models'), bdir])
+        search_dirs.extend([
+            os.path.join(real_bdir, 'models'),
+            real_bdir,
+            os.path.join(bdir, 'models'),
+            bdir,
+        ])
     local_tools_bin = get_local_tools_paths()['binDir']
     search_dirs.extend([
         os.path.join(local_tools_bin, 'models'),
@@ -1930,6 +2195,110 @@ def normalize_interpolation_engine(val):
     return 'rife' if str(val or '').strip().lower() == 'rife' else 'ffmpeg'
 
 
+RESERVED_PROJECT_TAGS = {'all', 'no tag'}
+MAX_PROJECT_TAG_LEN = 32
+MAX_TAGS_PER_PROJECT = 20
+MAX_CATALOG_TAGS = 100
+
+
+def normalize_single_project_tag(raw_tag):
+    if not isinstance(raw_tag, str):
+        return ''
+    cleaned = re.sub(r'\s+', ' ', raw_tag).strip()
+    if len(cleaned) > MAX_PROJECT_TAG_LEN:
+        cleaned = cleaned[:MAX_PROJECT_TAG_LEN].strip()
+    if not cleaned or cleaned.lower() in RESERVED_PROJECT_TAGS:
+        return ''
+    return cleaned
+
+
+def normalize_project_tags(raw_tags, max_count=MAX_TAGS_PER_PROJECT):
+    if not isinstance(raw_tags, list):
+        return []
+    out = []
+    seen = set()
+    for item in raw_tags:
+        tag = normalize_single_project_tag(item)
+        if not tag:
+            continue
+        key = tag.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(tag)
+        if len(out) >= max_count:
+            break
+    return out
+
+
+def _read_project_tags_catalog_unlocked():
+    if not os.path.isfile(PROJECT_TAGS_FILE):
+        return []
+    try:
+        with open(PROJECT_TAGS_FILE, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        raw = data.get('tags') if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        tags = normalize_project_tags(raw, max_count=MAX_CATALOG_TAGS)
+        tags.sort(key=lambda t: t.lower())
+        return tags
+    except Exception:
+        return []
+
+
+def load_project_tags_catalog():
+    with tags_catalog_lock:
+        return _read_project_tags_catalog_unlocked()
+
+
+def _save_project_tags_catalog_unlocked(tags):
+    os.makedirs(os.path.dirname(PROJECT_TAGS_FILE) or MONTAGE_ROOT, exist_ok=True)
+    cleaned = normalize_project_tags(tags, max_count=MAX_CATALOG_TAGS)
+    cleaned.sort(key=lambda t: t.lower())
+    tmp_file = '{}.tmp.{}.{}'.format(PROJECT_TAGS_FILE, os.getpid(), threading.get_ident())
+    with open(tmp_file, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump({'tags': cleaned}, f, indent=2, ensure_ascii=False)
+    safe_replace(tmp_file, PROJECT_TAGS_FILE)
+    return cleaned
+
+
+def save_project_tags_catalog_atomic(tags):
+    with tags_catalog_lock:
+        return _save_project_tags_catalog_unlocked(tags)
+
+
+def register_project_tags(tags):
+    incoming = normalize_project_tags(tags, max_count=MAX_CATALOG_TAGS)
+    if not incoming:
+        return load_project_tags_catalog()
+    with tags_catalog_lock:
+        existing = _read_project_tags_catalog_unlocked()
+        seen = {t.lower() for t in existing}
+        changed = False
+        for tag in incoming:
+            if tag.lower() not in seen and len(existing) < MAX_CATALOG_TAGS:
+                existing.append(tag)
+                seen.add(tag.lower())
+                changed = True
+        if changed:
+            return _save_project_tags_catalog_unlocked(existing)
+        return existing
+
+
+def get_all_available_tags(proj_list=None):
+    combined = list(load_project_tags_catalog())
+    seen = {t.lower() for t in combined}
+    if isinstance(proj_list, list):
+        for p in proj_list:
+            if not isinstance(p, dict):
+                continue
+            for tag in normalize_project_tags(p.get('tags')):
+                if tag.lower() not in seen:
+                    combined.append(tag)
+                    seen.add(tag.lower())
+    combined.sort(key=lambda t: t.lower())
+    return combined
+
+
 def normalize_forced_48_engine(val):
     if not isinstance(val, str):
         return None
@@ -2210,6 +2579,8 @@ def resolve_track1_layout_and_transitions(track1, raw_transitions):
             'durationFrames': duration_frames,
             'leftTransitionFrames': 0,
             'rightTransitionFrames': 0,
+            'startEdgeFade': None,
+            'endEdgeFade': None,
             'timelineStartFrame': 0,
         })
         clips.append(clip)
@@ -2358,6 +2729,41 @@ def resolve_track1_layout_and_transitions(track1, raw_transitions):
         resolved_t = dict(t)
         resolved_t['rampFrames'] = ramp
         resolved_transitions.append(resolved_t)
+
+    # Third pass: resolve outer-edge Fade Black / Fade White on very first/last clip (0f duration delta)
+    if len(clips) >= 1:
+        first_c = clips[0]
+        last_c = clips[-1]
+        first_id = str(first_c.get('id') or '')
+        last_id = str(last_c.get('id') or '')
+        start_cand = trans_map.get(TIMELINE_START_ID + '::' + first_id) if first_id else None
+        end_cand = trans_map.get(last_id + '::' + TIMELINE_END_ID) if last_id else None
+        if not (start_cand and start_cand.get('type') in FADE_TRANSITIONS):
+            start_cand = None
+        if not (end_cand and end_cand.get('type') in FADE_TRANSITIONS):
+            end_cand = None
+        if len(clips) == 1 and start_cand and end_cand:
+            dur0 = first_c['durationFrames']
+            req_s = max(1, js_round(to_number(start_cand.get('rampFrames'), 12)))
+            req_e = max(1, js_round(to_number(end_cand.get('rampFrames'), 12)))
+            if dur0 >= 3:
+                sr = max(1, min(req_s, dur0 - 2))
+                er = max(1, min(req_e, dur0 - 1 - sr))
+                first_c['startEdgeFade'] = {'type': start_cand['type'], 'rampFrames': sr}
+                first_c['endEdgeFade'] = {'type': end_cand['type'], 'rampFrames': er}
+            elif dur0 == 2:
+                first_c['startEdgeFade'] = {'type': start_cand['type'], 'rampFrames': 1}
+        else:
+            if start_cand:
+                avail_s = first_c['durationFrames'] - 1 - first_c['rightTransitionFrames']
+                if avail_s >= 1:
+                    req_s = max(1, js_round(to_number(start_cand.get('rampFrames'), 12)))
+                    first_c['startEdgeFade'] = {'type': start_cand['type'], 'rampFrames': max(1, min(req_s, avail_s))}
+            if end_cand:
+                avail_e = last_c['durationFrames'] - 1 - last_c['leftTransitionFrames']
+                if avail_e >= 1:
+                    req_e = max(1, js_round(to_number(end_cand.get('rampFrames'), 12)))
+                    last_c['endEdgeFade'] = {'type': end_cand['type'], 'rampFrames': max(1, min(req_e, avail_e))}
 
     cursor_frames = 0
     for i, clip in enumerate(clips):
@@ -2599,6 +3005,10 @@ def normalize_project_data(project):
                 clip['forced48Engine'] = fe
             else:
                 clip.pop('forced48Engine', None)
+            if clip.get('a0Removed'):
+                clip['a0Removed'] = True
+            else:
+                clip.pop('a0Removed', None)
             norm_t1.append(clip)
     sanitize_track1_lock_groups(norm_t1)
     tracks['track1'] = norm_t1
@@ -2649,6 +3059,12 @@ def normalize_project_data(project):
             })
             clip.pop('lockGroupId', None)
             clip.pop('avLockGroupId', None)
+            if clip.get('independentEdit'):
+                clip['independentEdit'] = True
+                clip['linkedOffsetFrames'] = js_round(to_number(clip.get('linkedOffsetFrames'), 0))
+            else:
+                clip.pop('independentEdit', None)
+                clip.pop('linkedOffsetFrames', None)
             normalize_clip_beat_fields(clip)
             norm_t0.append(clip)
     tracks['track0'] = norm_t0
@@ -2689,17 +3105,39 @@ def normalize_project_data(project):
     project['isMergeTarget'] = False if project['mergedInto'] else bool(project.get('isMergeTarget'))
     project['targetFps'] = normalize_target_fps(project.get('targetFps'))
     project['interpolationEngine'] = normalize_interpolation_engine(project.get('interpolationEngine'))
+    project['tags'] = normalize_project_tags(project.get('tags'))
 
     raw_trans = project.get('transitions')
     norm_trans = []
+    t1_ids = tracks.get('track1') or []
+    first_t1_id = t1_ids[0].get('id') if (t1_ids and isinstance(t1_ids[0], dict)) else None
+    last_t1_id = t1_ids[-1].get('id') if (t1_ids and isinstance(t1_ids[-1], dict)) else None
     if isinstance(raw_trans, list):
         for t in raw_trans:
-            if (
-                isinstance(t, dict)
-                and isinstance(t.get('fromClipId'), str)
-                and isinstance(t.get('toClipId'), str)
-                and t.get('type') in ALLOWED_TRACK_TRANSITIONS
-            ):
+            if not (isinstance(t, dict) and isinstance(t.get('fromClipId'), str) and isinstance(t.get('toClipId'), str)):
+                continue
+            f_id = t.get('fromClipId')
+            to_id = t.get('toClipId')
+            t_type = t.get('type')
+            if f_id == TIMELINE_START_ID:
+                if t_type in FADE_TRANSITIONS and first_t1_id and to_id == first_t1_id:
+                    norm_trans.append({
+                        'fromClipId': TIMELINE_START_ID,
+                        'toClipId': to_id,
+                        'type': t_type,
+                        'rampFrames': max(1, js_round(to_number(t.get('rampFrames'), 12))),
+                    })
+                continue
+            if to_id == TIMELINE_END_ID:
+                if t_type in FADE_TRANSITIONS and last_t1_id and f_id == last_t1_id:
+                    norm_trans.append({
+                        'fromClipId': f_id,
+                        'toClipId': TIMELINE_END_ID,
+                        'type': t_type,
+                        'rampFrames': max(1, js_round(to_number(t.get('rampFrames'), 12))),
+                    })
+                continue
+            if t_type in ALLOWED_TRACK_TRANSITIONS:
                 tc = dict(t)
                 if tc.get('type') == 'ai_morph':
                     rf = js_round(to_number(t.get('rampFrames'), 8))
@@ -2833,8 +3271,6 @@ def normalize_text_overlays(raw):
         }
         if isinstance(item.get('assetHash'), str) and RE_SAFE_TEXT_ASSET_HASH.match(item['assetHash'].strip()):
             entry['assetHash'] = item['assetHash'].strip()
-        if isinstance(item.get('assetPath'), str) and item['assetPath'].strip():
-            entry['assetPath'] = item['assetPath'].strip()
         out.append(entry)
     return out
 
@@ -2944,13 +3380,20 @@ def _list_custom_fonts():
 
 
 def _resolve_text_asset_path(tc, text_assets_dir):
-    if isinstance(tc.get('assetPath'), str) and os.path.isfile(tc['assetPath']):
-        return tc['assetPath']
+    if not text_assets_dir:
+        return None
+    tdir_real = os.path.realpath(text_assets_dir)
+    if isinstance(tc.get('assetPath'), str) and tc['assetPath'].strip():
+        cand_real = os.path.realpath(tc['assetPath'].strip())
+        if cand_real.startswith(tdir_real + os.sep) and os.path.isfile(cand_real) and os.path.getsize(cand_real) > 0:
+            return cand_real
     ah = tc.get('assetHash') or ''
-    if not text_assets_dir or not ah or not RE_SAFE_TEXT_ASSET_HASH.match(str(ah)):
+    if not ah or not RE_SAFE_TEXT_ASSET_HASH.match(str(ah)):
         return None
     ext = '.mov' if is_kinetic_text_overlay(tc) else '.png'
-    candidate = os.path.join(text_assets_dir, '{}{}'.format(ah, ext))
+    candidate = os.path.realpath(os.path.join(tdir_real, '{}{}'.format(ah, ext)))
+    if not candidate.startswith(tdir_real + os.sep):
+        return None
     return candidate if (os.path.isfile(candidate) and os.path.getsize(candidate) > 0) else None
 
 
@@ -2993,7 +3436,7 @@ def compute_track1_duration_frames(track1, transitions=None):
     return resolve_track1_layout_and_transitions(track1, transitions or [])['totalFrames']
 
 
-def make_default_project(project_id, name, target_fps=24, interpolation_engine='ffmpeg'):
+def make_default_project(project_id, name, target_fps=24, interpolation_engine='ffmpeg', tags=None):
     now = iso_now()
     return {
         'id': project_id,
@@ -3010,6 +3453,7 @@ def make_default_project(project_id, name, target_fps=24, interpolation_engine='
         'trackMuted': {'track0': False, 'track2': False, 'track3': False, 'track4': False},
         'isMergeTarget': False,
         'mergedInto': None,
+        'tags': normalize_project_tags(tags),
         'sources': [],
         'tracks': {
             'track1': [],
@@ -4259,10 +4703,14 @@ def _split_resolved_clip_at_body_frame(clip, split_local_frame):
     dur = clip['durationFrames']
     left_tf = clip.get('leftTransitionFrames', 0)
     right_tf = clip.get('rightTransitionFrames', 0)
-    if not (left_tf < split_local_frame < dur - right_tf):
+    se_r = int(clip['startEdgeFade']['rampFrames']) if isinstance(clip.get('startEdgeFade'), dict) else 0
+    ee_r = int(clip['endEdgeFade']['rampFrames']) if isinstance(clip.get('endEdgeFade'), dict) else 0
+    left_guard = max(left_tf, se_r)
+    right_guard = max(right_tf, ee_r)
+    if not (left_guard < split_local_frame < dur - right_guard):
         raise ValueError(
             'Cannot split clip inside transition or out of bounds ({} vs [{}..{}])'.format(
-                split_local_frame, left_tf, dur - right_tf
+                split_local_frame, left_guard, dur - right_guard
             )
         )
     left_clip = dict(clip)
@@ -4296,10 +4744,12 @@ def _split_resolved_clip_at_body_frame(clip, split_local_frame):
 
     left_clip['durationFrames'] = split_local_frame
     left_clip['rightTransitionFrames'] = 0
+    left_clip['endEdgeFade'] = None
 
     right_clip['timelineStartFrame'] = clip['timelineStartFrame'] + split_local_frame
     right_clip['durationFrames'] = dur - split_local_frame
     right_clip['leftTransitionFrames'] = 0
+    right_clip['startEdgeFade'] = None
 
     return left_clip, right_clip
 
@@ -4352,15 +4802,19 @@ def _partition_track1_into_chunks(t1_resolved, junction_transitions, target_fram
                 # If clip count exceeded max_clips or a transition chain exceeded max_span, split inside a safe clip body
                 split_candidate_idx = overflow_idx
                 c_cand = work_clips[split_candidate_idx]
-                left_min = c_cand['timelineStartFrame'] + c_cand.get('leftTransitionFrames', 0) + 1
-                right_max = c_cand['timelineStartFrame'] + c_cand['durationFrames'] - c_cand.get('rightTransitionFrames', 0) - 1
+                c_se = int(c_cand['startEdgeFade']['rampFrames']) if isinstance(c_cand.get('startEdgeFade'), dict) else 0
+                c_ee = int(c_cand['endEdgeFade']['rampFrames']) if isinstance(c_cand.get('endEdgeFade'), dict) else 0
+                left_min = c_cand['timelineStartFrame'] + max(c_cand.get('leftTransitionFrames', 0), c_se) + 1
+                right_max = c_cand['timelineStartFrame'] + c_cand['durationFrames'] - max(c_cand.get('rightTransitionFrames', 0), c_ee) - 1
 
                 if split_candidate_idx > start_idx and (overflow_idx - start_idx) > 0 and right_max < left_min:
                     # Try previous clip if overflow clip itself cannot split internally
                     for back_idx in range(overflow_idx - 1, start_idx - 1, -1):
                         cb = work_clips[back_idx]
-                        lm = cb['timelineStartFrame'] + cb.get('leftTransitionFrames', 0) + 1
-                        rm = cb['timelineStartFrame'] + cb['durationFrames'] - cb.get('rightTransitionFrames', 0) - 1
+                        cb_se = int(cb['startEdgeFade']['rampFrames']) if isinstance(cb.get('startEdgeFade'), dict) else 0
+                        cb_ee = int(cb['endEdgeFade']['rampFrames']) if isinstance(cb.get('endEdgeFade'), dict) else 0
+                        lm = cb['timelineStartFrame'] + max(cb.get('leftTransitionFrames', 0), cb_se) + 1
+                        rm = cb['timelineStartFrame'] + cb['durationFrames'] - max(cb.get('rightTransitionFrames', 0), cb_ee) - 1
                         if lm <= rm:
                             split_candidate_idx = back_idx
                             c_cand = cb
@@ -4518,6 +4972,8 @@ def _compute_export_chunk_hash(encoding_sig, chunk_duration_frames, chunk_clips,
             'postTrimEnd': c.get('postTrimEnd'),
             'leftTransitionFrames': c.get('leftTransitionFrames', 0),
             'rightTransitionFrames': c.get('rightTransitionFrames', 0),
+            'startEdgeFade': c.get('startEdgeFade'),
+            'endEdgeFade': c.get('endEdgeFade'),
             'videoInputIs48': bool(c.get('videoInputIs48')),
             'needsInlineMinterpolate': bool(c.get('needsInlineMinterpolate')),
             'effectiveInterpEngine': c.get('effectiveInterpEngine'),
@@ -4782,6 +5238,18 @@ def _build_segment_ffmpeg_spec(
                 'trim=start_frame=0:end_frame={}'.format(dur_out),
                 'setpts=PTS-STARTPTS',
             ])
+
+        sf_edge = clip.get('startEdgeFade')
+        if isinstance(sf_edge, dict) and sf_edge.get('type') in FADE_TRANSITIONS:
+            ff_s = max(1, min(max(1, dur_out - 1), int(sf_edge.get('rampFrames', 1)) * fps_mult))
+            fc_s = 'white' if sf_edge['type'] == 'fade_white' else 'black'
+            parts.append('fade=t=in:start_frame=0:nb_frames={}:color={}'.format(ff_s, fc_s))
+        ef_edge = clip.get('endEdgeFade')
+        if isinstance(ef_edge, dict) and ef_edge.get('type') in FADE_TRANSITIONS and dur_out > 1:
+            ff_e = max(1, min(dur_out - 1, int(ef_edge.get('rampFrames', 1)) * fps_mult))
+            fc_e = 'white' if ef_edge['type'] == 'fade_white' else 'black'
+            f_start_e = max(0, dur_out - ff_e - 1)
+            parts.append('fade=t=out:start_frame={}:nb_frames={}:color={}'.format(f_start_e, ff_e, fc_e))
 
         left_out = clip['leftTransitionFrames'] * fps_mult
         right_out = clip['rightTransitionFrames'] * fps_mult
@@ -5800,7 +6268,7 @@ def build_export_pipeline(project, paths_obj, options):
     # Collect active audio segments from unlinked Track 1 clips and Tracks A0, A1, A2, A3
     audio_jobs = []
     for clip in t1_resolved:
-        if clip.get('id') in linked_video_clip_ids:
+        if clip.get('id') in linked_video_clip_ids or clip.get('a0Removed') or clip.get('muted'):
             continue
         vol = to_number(clip.get('volume'), 1.0) if clip.get('volume') is not None else 1.0
         if clip['source'].get('hasAudio') and vol > 0.0001:
@@ -6298,10 +6766,9 @@ def _resolve_effective_morph_engine(requested):
         return 'rife' if (rife_path and rife_model_dir) else 'ffmpeg'
     if req == 'rife':
         if not (rife_path and rife_model_dir):
-            raise ValueError(
-                'RIFE AI engine selected, but rife-ncnn-vulkan or model files were not found. '
-                'Switch AI Morph engine to Auto or FFmpeg.'
-            )
+            refresh_tool_binaries(reprobe_hw=False)
+        if not (rife_path and rife_model_dir):
+            raise ValueError(_format_rife_missing_error(for_morph=True))
         return 'rife'
     return 'ffmpeg'
 
@@ -8403,6 +8870,7 @@ def _run_master_pipeline_worker(job_id, plan):
 # ---------------------------------------------------------------------------
 
 RE_PROJECT_ROOT = re.compile(r'^/api/projects/([^/]+)$')
+RE_PROJECT_TAG_ITEM = re.compile(r'^/api/tags/([^/]+)$')
 RE_PROJECT_DUPLICATE = re.compile(r'^/api/projects/([^/]+)/duplicate$')
 RE_PROJECT_MERGE_INTO = re.compile(r'^/api/projects/([^/]+)/merge-into$')
 RE_PROJECT_EXPORT_ZIP = re.compile(r'^/api/projects/([^/]+)/export-zip$')
@@ -8411,6 +8879,7 @@ RE_PROJECT_SOURCES_LINK = re.compile(r'^/api/projects/([^/]+)/sources/link$')
 RE_PROJECT_VERIFY_SOURCES = re.compile(r'^/api/projects/([^/]+)/verify-sources$')
 RE_PROJECT_RELINK = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/relink$')
 RE_PROJECT_EXTRACT_AUDIO = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/extract-audio$')
+RE_PROJECT_AUDIO_MERGE_LOCKED = re.compile(r'^/api/projects/([^/]+)/audio/merge-locked$')
 RE_PROJECT_EXTRACT_AUDIO_JOB = re.compile(r'^/api/projects/([^/]+)/extract-audio/([^/]+)$')
 RE_PROJECT_DETECT_BEATS = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/detect-beats$')
 RE_PROJECT_INTERPOLATE = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/interpolate$')
@@ -8466,7 +8935,76 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         self.send_header('Pragma', 'no-cache')
         self.send_header('Expires', '0')
 
-    def send_json(self, status_code, payload, head_only=False):
+    def _add_security_headers(self):
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'SAMEORIGIN')
+        self.send_header('Referrer-Policy', 'no-referrer')
+
+    def _extract_host_only(self, raw_host):
+        h = str(raw_host or '').strip()
+        if not h:
+            return ''
+        if h.startswith('['):
+            end = h.find(']')
+            if end == -1:
+                return ''
+            return h[1:end].lower()
+        if h.count(':') == 1:
+            return h.split(':', 1)[0].strip().lower()
+        return h.lower()
+
+    def _is_allowed_host(self, raw_host):
+        host_only = self._extract_host_only(raw_host)
+        if not host_only:
+            return False
+        if host_only in ALLOWED_LOOPBACK_HOSTS:
+            return True
+        configured = str(os.environ.get('GCUT_HOST') or '').strip().lower().strip('[]')
+        return bool(configured and configured not in ('0.0.0.0', '::') and host_only == configured)
+
+    def _is_allowed_origin(self, raw_origin):
+        try:
+            parsed = urllib.parse.urlsplit(str(raw_origin or '').strip())
+            if parsed.scheme != 'http':
+                return False
+            hostname = (parsed.hostname or '').lower()
+            if not self._is_allowed_host(hostname):
+                return False
+            origin_port = parsed.port if parsed.port is not None else 80
+            return origin_port == self._active_port()
+        except Exception:
+            return False
+
+    def _reject_security(self, method, message, head_only=False):
+        if method in ('POST', 'PUT', 'PATCH', 'DELETE'):
+            if (self.headers.get('Transfer-Encoding') or '').lower() != 'chunked':
+                self._drain_request_body()
+        self.close_connection = True
+        self.send_json(403, {'error': message}, head_only=head_only, close_conn=True)
+        return False
+
+    def _enforce_request_security(self, method, req_path, head_only=False):
+        raw_host = self.headers.get('Host')
+        if not self._is_allowed_host(raw_host):
+            return self._reject_security(method, 'Forbidden: disallowed Host header', head_only=head_only)
+
+        raw_origin = self.headers.get('Origin')
+        if raw_origin and not self._is_allowed_origin(raw_origin):
+            return self._reject_security(method, 'Forbidden: cross-origin request rejected', head_only=head_only)
+
+        sec_fetch = str(self.headers.get('Sec-Fetch-Site') or '').strip().lower()
+        if sec_fetch and req_path.startswith('/api/') and sec_fetch not in ('same-origin', 'none'):
+            return self._reject_security(method, 'Forbidden: cross-site API request rejected', head_only=head_only)
+
+        requires_csrf = method in ('POST', 'PUT', 'PATCH', 'DELETE') or req_path == '/api/fs/browse'
+        if requires_csrf:
+            sent_token = str(self.headers.get('X-gCut-Token') or '').strip()
+            if not sent_token or not hmac.compare_digest(sent_token, SESSION_CSRF_TOKEN):
+                return self._reject_security(method, 'Forbidden: missing or invalid session CSRF token', head_only=head_only)
+        return True
+
+
+    def send_json(self, status_code, payload, head_only=False, close_conn=False):
         if status_code >= 500:
             sys.stderr.write('HTTP {} {} {} -> {}\n'.format(
                 getattr(self, 'command', '?'), getattr(self, 'path', '?'), status_code, str(payload)[:300]
@@ -8476,6 +9014,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             self.send_response(status_code)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Content-Length', str(len(body)))
+            if close_conn:
+                self.send_header('Connection', 'close')
+            self._add_security_headers()
             self.end_headers()
             if not head_only:
                 self.wfile.write(body)
@@ -8493,6 +9034,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             self.send_response(status_code)
             self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(len(body)))
+            self._add_security_headers()
             self.end_headers()
             if not head_only:
                 self.wfile.write(body)
@@ -8517,6 +9059,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(size))
+            self._add_security_headers()
             if no_store:
                 self._add_no_store_headers()
             elif cache_control:
@@ -8589,6 +9132,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_get_or_head(self, head_only=False):
         req_path, query = self._parse_url()
+        if not self._enforce_request_security('HEAD' if head_only else 'GET', req_path, head_only=head_only):
+            return
 
         if req_path == '/api/fonts':
             return self._handle_list_custom_fonts(head_only=head_only)
@@ -8623,6 +9168,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 'downloadsDir': DOWNLOADS_DIR if os.path.exists(DOWNLOADS_DIR) else get_home_dir(),
                 'projectsRoot': PROJECTS_ROOT,
                 'appName': APP_NAME,
+                'csrfToken': SESSION_CSRF_TOKEN,
                 'installHint': FFMPEG_INSTALL_HINT,
             }, head_only=head_only)
 
@@ -8998,6 +9544,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         req_path, _ = self._parse_url()
+        if not self._enforce_request_security('POST', req_path):
+            return
 
         if req_path == '/api/fonts/upload':
             return self._handle_upload_custom_font()
@@ -9019,6 +9567,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
 
         if req_path == '/api/tools/png1080/paths':
             return self._handle_png1080_paths()
+
+        if req_path == '/api/tags':
+            return self._handle_create_tag()
 
         if req_path == '/api/projects':
             return self._handle_create_project()
@@ -9059,6 +9610,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 urllib.parse.unquote(m.group(1)),
                 urllib.parse.unquote(m.group(2)),
             )
+
+        m = RE_PROJECT_AUDIO_MERGE_LOCKED.match(req_path)
+        if m:
+            return self._handle_merge_locked_audio(urllib.parse.unquote(m.group(1)))
 
         m = RE_PROJECT_DETECT_BEATS.match(req_path)
         if m:
@@ -9125,6 +9680,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         req_path, _ = self._parse_url()
+        if not self._enforce_request_security('PUT', req_path):
+            return
         m = RE_PROJECT_ROOT.match(req_path)
         if m:
             return self._handle_put_project(urllib.parse.unquote(m.group(1)))
@@ -9133,6 +9690,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         req_path, _ = self._parse_url()
+        if not self._enforce_request_security('PATCH', req_path):
+            return
         m = RE_PROJECT_ROOT.match(req_path)
         if m:
             return self._handle_patch_project(urllib.parse.unquote(m.group(1)))
@@ -9141,6 +9700,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         req_path, query = self._parse_url()
+        if not self._enforce_request_security('DELETE', req_path):
+            return
         m = RE_CUSTOM_FONT_ITEM.match(req_path)
         if m:
             return self._handle_delete_custom_font(urllib.parse.unquote(m.group(1)))
@@ -9160,6 +9721,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 urllib.parse.unquote(m.group(1)),
                 urllib.parse.unquote(m.group(2)),
             )
+        m = RE_PROJECT_TAG_ITEM.match(req_path)
+        if m:
+            return self._handle_delete_tag(urllib.parse.unquote(m.group(1)))
         m = RE_PROJECT_ROOT.match(req_path)
         if m:
             return self._handle_delete_project(urllib.parse.unquote(m.group(1)))
@@ -9179,6 +9743,27 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             candidate = os.path.join(candidate, 'index.html')
         if not os.path.isfile(candidate):
             return self.send_text(404, 'Not found', head_only=head_only)
+        if os.path.abspath(candidate) == os.path.abspath(os.path.join(pub_real, 'index.html')):
+            try:
+                with open(candidate, 'r', encoding='utf-8') as f:
+                    html = f.read()
+                meta_tag = '  <meta name="gcut-csrf-token" content="{}" />\n</head>'.format(SESSION_CSRF_TOKEN)
+                if '</head>' in html:
+                    html = html.replace('</head>', meta_tag, 1)
+                body = html.encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self._add_security_headers()
+                self._add_no_store_headers()
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(body)
+                return
+            except OSError as exc:
+                if not _is_disconnect_error(exc):
+                    return self.send_text(500, str(exc), head_only=head_only)
+                return
         is_font = candidate.lower().endswith(('.woff2', '.woff'))
         return self.send_file_response(
             candidate,
@@ -9550,17 +10135,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             return self.send_json(500, {'error': str(exc)})
 
     def _find_git_binary(self):
-        found = shutil.which('git')
-        if found and os.path.isfile(found):
-            return found
-        if sys.platform == 'win32':
-            for cand in (
-                r'C:\Program Files\Git\cmd\git.exe',
-                r'C:\Program Files\Git\bin\git.exe',
-            ):
-                if os.path.isfile(cand):
-                    return cand
-        return None
+        return find_git_binary()
 
     def _copy_update_tree(self, src_root, dst_root):
         for entry in os.scandir(src_root):
@@ -9574,8 +10149,13 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 shutil.copy2(entry.path, dst_path)
 
     def _handle_system_update(self):
-        backup_dir = os.path.join(tempfile.gettempdir(), 'gcut_w_assets_backup')
+        backup_dir = tempfile.mkdtemp(prefix='gcut_w_assets_bak_')
+        try:
+            os.chmod(backup_dir, 0o700)
+        except Exception:
+            pass
         essential_assets = ['LOGO_W.jpg', 'LOGO_B.jpg', 'magnet.png']
+        update_log_path = os.path.join(MONTAGE_ROOT, 'update.log')
         try:
             git_bin = self._find_git_binary()
             if not git_bin:
@@ -9583,6 +10163,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     'error': 'Git is not installed or not in PATH. Install via: winget install Git.Git',
                 })
 
+            os.makedirs(MONTAGE_ROOT, exist_ok=True)
             os.makedirs(backup_dir, exist_ok=True)
             for asset_name in essential_assets:
                 for cand in (
@@ -9613,6 +10194,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 else:
                     res = run_git(['remote', 'add', 'origin', GITHUB_REPO_URL], timeout=15)
                 if res.returncode == 0:
+                    diff_wt = run_git(['diff', '--quiet'], timeout=15)
+                    diff_idx = run_git(['diff', '--cached', '--quiet'], timeout=15)
+                    if diff_wt.returncode != 0 or diff_idx.returncode != 0:
+                        run_git(['stash', 'push', '-m', 'gcut-auto-backup-{}'.format(int(time.time()))], timeout=30)
                     res = run_git(['fetch', 'origin'], timeout=90)
                 if res.returncode == 0:
                     res = run_git(['reset', '--hard', 'origin/main'], timeout=60)
@@ -9653,7 +10238,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
 
             active_port = self._active_port()
             old_pid = os.getpid()
-            update_log = os.path.join(tempfile.gettempdir(), 'gcut_w_update.log')
+            update_log = update_log_path
             self.send_json(200, {'ok': True, 'status': 'restarting', 'port': active_port, 'logFile': update_log})
 
             helper_path = os.path.join(tempfile.gettempdir(), 'gcut_w_restart_{}.py'.format(secrets.token_hex(4)))
@@ -9720,6 +10305,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             threading.Thread(target=launch_restart, daemon=True).start()
         except Exception as exc:
             return self.send_json(500, {'error': str(exc) or 'Failed to update gCut-W from GitHub'})
+        finally:
+            safe_rmtree(backup_dir, ignore_errors=True)
 
     def _handle_png1080_upload(self):
         uploaded_files = []
@@ -9861,15 +10448,84 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                             'durationSec': round(total_frames / float(FPS), 2),
                             'isMergeTarget': False if merged_into else bool(project.get('isMergeTarget')),
                             'mergedInto': merged_into,
+                            'tags': normalize_project_tags(project.get('tags')),
                         })
                     except Exception:
                         # Skip malformed directory
                         pass
 
             proj_list.sort(key=lambda p: project_sort_key_ms(p.get('updatedAt')), reverse=True)
-            return self.send_json(200, {'projects': proj_list}, head_only=head_only)
+            available_tags = get_all_available_tags(proj_list)
+            return self.send_json(200, {'projects': proj_list, 'availableTags': available_tags}, head_only=head_only)
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)}, head_only=head_only)
+
+    def _handle_create_tag(self):
+        try:
+            body = self.read_json_body()
+            raw_name = body.get('name') if isinstance(body, dict) else ''
+            tag = normalize_single_project_tag(raw_name)
+            if not tag:
+                return self.send_json(400, {'error': 'Please enter a valid tag name (cannot be "All" or "No tag").'})
+            catalog = register_project_tags([tag])
+            canonical = next((t for t in catalog if t.lower() == tag.lower()), tag)
+            return self.send_json(201, {'tag': canonical, 'availableTags': catalog})
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)})
+
+    def _handle_delete_tag(self, raw_name):
+        try:
+            target = normalize_single_project_tag(raw_name)
+            if not target:
+                return self.send_json(400, {'error': 'Invalid tag name'})
+            target_key = target.lower()
+            with tags_catalog_lock:
+                existing = _read_project_tags_catalog_unlocked()
+                remaining = [t for t in existing if t.lower() != target_key]
+                _save_project_tags_catalog_unlocked(remaining)
+            with project_write_lock:
+                if os.path.isdir(PROJECTS_ROOT):
+                    with os.scandir(PROJECTS_ROOT) as it:
+                        for entry in it:
+                            if not entry.is_dir(follow_symlinks=False) or entry.name.startswith('.'):
+                                continue
+                            paths_obj = get_project_paths(entry.name)
+                            if not paths_obj or not os.path.isfile(paths_obj['jsonFile']):
+                                continue
+                            try:
+                                proj = read_project_json(paths_obj)
+                                if not isinstance(proj, dict):
+                                    continue
+                                cur_tags = normalize_project_tags(proj.get('tags'))
+                                next_tags = [t for t in cur_tags if t.lower() != target_key]
+                                if len(next_tags) != len(cur_tags):
+                                    proj['tags'] = next_tags
+                                    write_project_json_atomic(paths_obj, proj)
+                            except Exception:
+                                pass
+            all_tags = []
+            try:
+                proj_list = []
+                if os.path.isdir(PROJECTS_ROOT):
+                    with os.scandir(PROJECTS_ROOT) as it:
+                        for entry in it:
+                            if not entry.is_dir(follow_symlinks=False) or entry.name.startswith('.'):
+                                continue
+                            po = get_project_paths(entry.name)
+                            if not po:
+                                continue
+                            try:
+                                pr = read_project_json(po)
+                                if isinstance(pr, dict):
+                                    proj_list.append(pr)
+                            except Exception:
+                                pass
+                all_tags = get_all_available_tags(proj_list)
+            except Exception:
+                all_tags = remaining
+            return self.send_json(200, {'deleted': True, 'tag': target, 'availableTags': all_tags})
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)})
 
     def _handle_create_project(self):
         try:
@@ -9877,11 +10533,16 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             name = str(body.get('name') or '').strip() or 'Untitled Montage'
             target_fps = normalize_target_fps(body.get('targetFps'))
             interp_engine = normalize_interpolation_engine(body.get('interpolationEngine'))
+            tags = normalize_project_tags(body.get('tags')) if isinstance(body, dict) else []
             project_id = generate_project_id()
             paths_obj = get_project_paths(project_id)
             ensure_project_dirs(paths_obj)
-            project = make_default_project(project_id, name, target_fps=target_fps, interpolation_engine=interp_engine)
+            project = make_default_project(
+                project_id, name, target_fps=target_fps, interpolation_engine=interp_engine, tags=tags
+            )
             write_project_json_atomic(paths_obj, project)
+            if tags:
+                register_project_tags(tags)
             return self.send_json(201, {'project': project})
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)})
@@ -9935,32 +10596,51 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     merged['targetFps'] = normalize_target_fps(payload.get('targetFps'))
                 if 'interpolationEngine' in payload:
                     merged['interpolationEngine'] = normalize_interpolation_engine(payload.get('interpolationEngine'))
-                existing_interp_by_id = {
-                    s.get('id'): s.get('interpolated48')
+                existing_sources_by_id = {
+                    s.get('id'): s
                     for s in (existing.get('sources') or [])
-                    if isinstance(s, dict) and s.get('id') and isinstance(s.get('interpolated48'), dict)
+                    if isinstance(s, dict) and s.get('id')
+                }
+                existing_interp_by_id = {
+                    sid: s.get('interpolated48')
+                    for sid, s in existing_sources_by_id.items()
+                    if isinstance(s.get('interpolated48'), dict)
                 }
                 existing_interp_engines_by_id = {
-                    s.get('id'): s.get('interpolated48Engines')
-                    for s in (existing.get('sources') or [])
-                    if isinstance(s, dict) and s.get('id') and isinstance(s.get('interpolated48Engines'), dict)
+                    sid: s.get('interpolated48Engines')
+                    for sid, s in existing_sources_by_id.items()
+                    if isinstance(s.get('interpolated48Engines'), dict)
                 }
                 if isinstance(payload.get('sources'), list):
                     merged_sources = []
                     for s in payload['sources']:
-                        if isinstance(s, dict):
-                            s_copy = dict(s)
-                            sid = s_copy.get('id')
-                            if not s_copy.get('interpolated48') and sid in existing_interp_by_id:
-                                s_copy['interpolated48'] = existing_interp_by_id[sid]
-                            if sid in existing_interp_engines_by_id:
-                                cur_map = s_copy.get('interpolated48Engines') if isinstance(s_copy.get('interpolated48Engines'), dict) else {}
-                                next_map = dict(existing_interp_engines_by_id[sid])
-                                next_map.update(cur_map)
-                                s_copy['interpolated48Engines'] = next_map
-                            merged_sources.append(s_copy)
-                        else:
-                            merged_sources.append(s)
+                        if not isinstance(s, dict):
+                            continue
+                        sid = s.get('id')
+                        if not sid or sid not in existing_sources_by_id:
+                            # Reject client-fabricated sources on PUT to prevent arbitrary path injection
+                            continue
+                        base_src = existing_sources_by_id[sid]
+                        s_copy = dict(s)
+                        # Always preserve server-authoritative filesystem path & storageType
+                        s_copy['path'] = base_src.get('path')
+                        s_copy['storageType'] = base_src.get('storageType')
+                        if not s_copy.get('interpolated48') and sid in existing_interp_by_id:
+                            s_copy['interpolated48'] = dict(existing_interp_by_id[sid])
+                        if isinstance(s_copy.get('interpolated48'), dict) and s_copy['interpolated48'].get('cacheFile'):
+                            s_copy['interpolated48'] = dict(s_copy['interpolated48'])
+                            s_copy['interpolated48']['cacheFile'] = os.path.basename(str(s_copy['interpolated48']['cacheFile']))
+                        if sid in existing_interp_engines_by_id:
+                            next_map = dict(existing_interp_engines_by_id[sid])
+                            if isinstance(s_copy.get('interpolated48Engines'), dict):
+                                for eng_k, eng_v in s_copy['interpolated48Engines'].items():
+                                    if eng_k in ALLOWED_INTERP_ENGINES and isinstance(eng_v, dict):
+                                        vc = dict(eng_v)
+                                        if vc.get('cacheFile'):
+                                            vc['cacheFile'] = os.path.basename(str(vc['cacheFile']))
+                                        next_map[eng_k] = vc
+                            s_copy['interpolated48Engines'] = next_map
+                        merged_sources.append(s_copy)
                     merged['sources'] = merged_sources
                 else:
                     merged['sources'] = existing.get('sources')
@@ -9997,11 +10677,17 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     if isinstance(payload.get('trackMuted'), dict)
                     else existing.get('trackMuted')
                 )
+                if isinstance(payload.get('tags'), list):
+                    merged['tags'] = normalize_project_tags(payload.get('tags'))
+                else:
+                    merged['tags'] = normalize_project_tags(existing.get('tags'))
                 merged['updatedAt'] = iso_now()
 
                 updated = normalize_project_data(merged)
                 verify_project_sources(updated, paths_obj)
                 write_project_json_atomic(paths_obj, updated)
+                if isinstance(payload.get('tags'), list) and updated.get('tags'):
+                    register_project_tags(updated['tags'])
                 return self.send_json(200, {'project': updated})
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)})
@@ -10023,7 +10709,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             has_merged = 'mergedInto' in body
             has_fps = 'targetFps' in body
             has_engine = 'interpolationEngine' in body
-            if not has_name and not has_target and not has_merged and not has_fps and not has_engine:
+            has_tags = 'tags' in body
+            if not has_name and not has_target and not has_merged and not has_fps and not has_engine and not has_tags:
                 return self.send_json(400, {'error': 'No valid fields provided to update'})
 
             new_name = None
@@ -10039,6 +10726,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 return self.send_json(400, {'error': 'targetFps must be 24 or 48'})
             if has_engine and str(body.get('interpolationEngine') or '').strip().lower() not in ALLOWED_INTERP_ENGINES:
                 return self.send_json(400, {'error': 'interpolationEngine must be ffmpeg or rife'})
+            if has_tags and not isinstance(body.get('tags'), list):
+                return self.send_json(400, {'error': 'tags must be an array of strings'})
 
             with project_write_lock:
                 project = read_project_json(paths_obj)
@@ -10051,6 +10740,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     if body['isMergeTarget'] and project.get('mergedInto'):
                         return self.send_json(400, {'error': 'Clear merged status before marking as a 3-circle target project'})
                     project['isMergeTarget'] = bool(body['isMergeTarget'])
+                if has_tags:
+                    project['tags'] = normalize_project_tags(body.get('tags'))
                 if has_name:
                     project['name'] = new_name
                     project['updatedAt'] = iso_now()
@@ -10063,7 +10754,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 normalize_project_data(project)
                 verify_project_sources(project, paths_obj)
                 write_project_json_atomic(paths_obj, project)
-                return self.send_json(200, {'project': project})
+                avail_tags = register_project_tags(project['tags']) if has_tags else load_project_tags_catalog()
+                return self.send_json(200, {'project': project, 'availableTags': avail_tags})
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)})
 
@@ -10135,6 +10827,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             normalize_project_data(cloned)
             verify_project_sources(cloned, dest_paths)
             write_project_json_atomic(dest_paths, cloned)
+            if cloned.get('tags'):
+                register_project_tags(cloned['tags'])
             return self.send_json(201, {'project': cloned})
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)})
@@ -10836,8 +11530,11 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 return self.send_text(404, 'Media source missing on disk', head_only=head_only)
 
             file_path = source['path']
+            if not has_allowed_extension(file_path):
+                return self.send_text(403, 'Forbidden: unsupported media extension', head_only=head_only)
             if isinstance(query, dict) and (query.get('variant') or [''])[0] == '48':
                 req_eng = (query.get('engine') or [''])[0].strip().lower()
+                cache_real = os.path.realpath(paths_obj['cacheDir'])
                 candidates = []
                 if req_eng in ALLOWED_INTERP_ENGINES:
                     candidates.append(get_source_48_cache_path(paths_obj, source_id, req_eng))
@@ -10846,8 +11543,16 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     candidates.append(os.path.join(paths_obj['cacheDir'], os.path.basename(str(meta48['cacheFile']))))
                 candidates.append(get_source_48_cache_path(paths_obj, source_id, project.get('interpolationEngine')))
                 for cand in candidates:
-                    if cand and os.path.isfile(cand) and os.path.getsize(cand) > 0:
-                        file_path = cand
+                    if not cand:
+                        continue
+                    cand_real = os.path.realpath(cand)
+                    if (
+                        cand_real.startswith(cache_real + os.sep)
+                        and has_allowed_extension(cand_real)
+                        and os.path.isfile(cand_real)
+                        and os.path.getsize(cand_real) > 0
+                    ):
+                        file_path = cand_real
                         break
             return self._send_range_media_file(file_path, head_only=head_only, cacheable=True)
         except OSError as exc:
@@ -10920,6 +11625,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 self.send_header('Content-Type', mime_type)
                 self.send_header('Cache-Control', cache_hdr)
                 self.send_header('ETag', etag)
+                self._add_security_headers()
                 self.send_header('Content-Range', 'bytes {}-{}/{}'.format(start, end, total_size))
                 self.send_header('Content-Length', str(chunk_size))
                 self.end_headers()
@@ -10954,6 +11660,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 self.send_header('Content-Type', mime_type)
                 self.send_header('Cache-Control', cache_hdr)
                 self.send_header('ETag', etag)
+                self._add_security_headers()
                 self.send_header('Content-Length', str(total_size))
                 self.end_headers()
                 headers_sent = True
@@ -11369,6 +12076,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 normalize_project_data(project)
                 verify_project_sources(project, dest_paths)
                 write_project_json_atomic(dest_paths, project)
+                if project.get('tags'):
+                    register_project_tags(project['tags'])
                 dest_paths = None  # Commit succeeded; preserve extracted directory
                 return self.send_json(201, {'project': project})
         except ValueError as exc:
@@ -11381,6 +12090,298 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             return self.send_json(500, {'error': str(exc)})
         finally:
             cleanup_tmp()
+
+    def _handle_merge_locked_audio(self, proj_id):
+        paths_obj = get_project_paths(proj_id)
+        if not paths_obj:
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Invalid project id'})
+        if not ffmpeg_path:
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'FFmpeg is required to merge locked audio clips.'})
+
+        tmp_wav_path = None
+        filter_script_path = None
+        try:
+            body = self.read_json_body()
+            if not isinstance(body, dict):
+                body = {}
+            lock_group_id = str(body.get('lockGroupId') or '').strip()
+            av_lock_group_id = str(body.get('avLockGroupId') or '').strip()
+            custom_name = str(body.get('name') or '').strip()
+            if not lock_group_id and not av_lock_group_id:
+                return self.send_json(400, {'error': 'lockGroupId or avLockGroupId is required.'})
+
+            project = read_project_json(paths_obj)
+            if not project:
+                return self.send_json(404, {'error': 'Project not found'})
+            normalize_project_data(project)
+
+            tracks = project.get('tracks') if isinstance(project.get('tracks'), dict) else {}
+            matched = []
+            for tk in MANUAL_AUDIO_TRACK_KEYS:
+                clips = tracks.get(tk) if isinstance(tracks.get(tk), list) else []
+                for c in clips:
+                    if not isinstance(c, dict):
+                        continue
+                    if lock_group_id:
+                        if str(c.get('lockGroupId') or '').strip() == lock_group_id:
+                            matched.append((tk, c))
+                    elif av_lock_group_id:
+                        if str(c.get('avLockGroupId') or '').strip() == av_lock_group_id:
+                            matched.append((tk, c))
+
+            if len(matched) < 2:
+                return self.send_json(400, {'error': 'At least 2 locked audio clips are required to merge.'})
+
+            target_track_key = next(
+                (tk for tk in MANUAL_AUDIO_TRACK_KEYS if any(m_tk == tk for m_tk, _ in matched)),
+                'track2',
+            )
+            matched.sort(key=lambda item: (
+                max(0, js_round(to_number(item[1].get('timelineStartFrame'), 0))),
+                str(item[1].get('id') or ''),
+            ))
+
+            sources_by_id = {
+                s.get('id'): s
+                for s in (project.get('sources') or [])
+                if isinstance(s, dict) and s.get('id')
+            }
+
+            min_start_frame = None
+            max_end_frame = None
+            prepared = []
+            for tk, c in matched:
+                raw_sp = to_number(c.get('speed'), 1.0)
+                sp = raw_sp if raw_sp > 0 else 1.0
+                in_f = max(0, js_round(to_number(c.get('inFrame'), 0)))
+                out_f = max(in_f + 1, js_round(to_number(c.get('outFrame'), in_f + 1)))
+                dur_f = max(1, int(math.floor((out_f - in_f) / sp)))
+                start_f = max(0, js_round(to_number(c.get('timelineStartFrame'), 0)))
+                end_f = start_f + dur_f
+                min_start_frame = start_f if min_start_frame is None else min(min_start_frame, start_f)
+                max_end_frame = end_f if max_end_frame is None else max(max_end_frame, end_f)
+                prepared.append({
+                    'trackKey': tk,
+                    'clip': c,
+                    'speed': sp,
+                    'inFrame': in_f,
+                    'outFrame': out_f,
+                    'durFrames': dur_f,
+                    'startFrame': start_f,
+                    'endFrame': end_f,
+                })
+
+            span_frames = max(1, max_end_frame - min_start_frame)
+            samples_per_frame = SAMPLE_RATE // FPS
+            total_samples = span_frames * samples_per_frame
+
+            audible_entries = []
+            for item in prepared:
+                c = item['clip']
+                vol = to_number(c.get('volume'), 1.0) if c.get('volume') is not None else 1.0
+                if c.get('muted') or vol <= 0.0001:
+                    continue
+                src = sources_by_id.get(c.get('sourceId'))
+                src_path = str(src.get('path') or '') if isinstance(src, dict) else ''
+                if not src or not src.get('hasAudio') or not src_path or not os.path.isfile(src_path):
+                    bad_name = src.get('name') if isinstance(src, dict) and src.get('name') else str(c.get('sourceId') or 'unknown')
+                    return self.send_json(400, {'error': 'Cannot merge: source file "{}" is missing on disk.'.format(bad_name)})
+                audible_entries.append({
+                    'item': item,
+                    'source': src,
+                    'path': src_path,
+                    'volume': vol,
+                    'fadeInSec': max(0.0, to_number(c.get('fadeInSec'), 0.0)),
+                    'fadeOutSec': max(0.0, to_number(c.get('fadeOutSec'), 0.0)),
+                })
+
+            if len(audible_entries) == 0:
+                return self.send_json(400, {'error': 'All locked audio clips are muted or silent.'})
+
+            unique_input_paths = []
+            path_to_idx = {}
+            input_use_counts = {}
+            for ae in audible_entries:
+                p = ae['path']
+                if p not in path_to_idx:
+                    path_to_idx[p] = len(unique_input_paths)
+                    unique_input_paths.append(p)
+                idx = path_to_idx[p]
+                ae['inputIdx'] = idx
+                input_use_counts[idx] = input_use_counts.get(idx, 0) + 1
+
+            filter_lines = []
+            audio_pad_cursors = {}
+            for idx, count in sorted(input_use_counts.items()):
+                if count > 1:
+                    outs = ''.join('[ain_{}_{}]'.format(idx, k) for k in range(count))
+                    filter_lines.append('[{}:a]asplit={}{}'.format(idx, count, outs))
+                    audio_pad_cursors[idx] = 0
+
+            def next_in_pad(idx):
+                if input_use_counts.get(idx, 0) > 1:
+                    k = audio_pad_cursors[idx]
+                    audio_pad_cursors[idx] = k + 1
+                    return '[ain_{}_{}]'.format(idx, k)
+                return '[{}:a]'.format(idx)
+
+            a_seg_pads = []
+            for j, ae in enumerate(audible_entries):
+                it = ae['item']
+                c = it['clip']
+                sp = it['speed']
+                in_f = it['inFrame']
+                out_f = it['outFrame']
+                in_pad = next_in_pad(ae['inputIdx'])
+                out_pad = '[aseg_{}]'.format(j)
+
+                start_sample = js_round((in_f / float(FPS)) * SAMPLE_RATE)
+                end_sample = max(start_sample + 1, js_round((out_f / float(FPS)) * SAMPLE_RATE))
+                clip_dur_sec = (out_f - in_f) / float(FPS * sp)
+                fade_in = min(ae['fadeInSec'], clip_dur_sec)
+                fade_out = min(ae['fadeOutSec'], max(0.0, clip_dur_sec - fade_in))
+
+                parts = [
+                    'aresample={}'.format(SAMPLE_RATE),
+                    'aformat=sample_fmts=fltp:channel_layouts=stereo',
+                    'atrim=start_sample={}:end_sample={}'.format(start_sample, end_sample),
+                    'asetpts=PTS-STARTPTS',
+                ]
+                if c.get('mirrored'):
+                    parts.append('pan=stereo|c0=c1|c1=c0')
+                if c.get('reversed'):
+                    parts.extend(['areverse', 'asetpts=PTS-STARTPTS'])
+                if abs(sp - 1.0) > 1e-4:
+                    atempo_chain = build_atempo_chain(sp)
+                    if atempo_chain:
+                        parts.append(atempo_chain)
+                if abs(ae['volume'] - 1.0) > 1e-4:
+                    parts.append('volume={:.3f}'.format(ae['volume']))
+                if fade_in > 0.001:
+                    parts.append('afade=t=in:st=0:d={:.3f}'.format(fade_in))
+                if fade_out > 0.001:
+                    fade_out_start = max(0.0, clip_dur_sec - fade_out)
+                    parts.append('afade=t=out:st={:.3f}:d={:.3f}'.format(fade_out_start, fade_out))
+
+                rel_frames = it['startFrame'] - min_start_frame
+                if rel_frames > 0:
+                    delay_samples = rel_frames * samples_per_frame
+                    if delay_samples > 0:
+                        parts.append('adelay={}S|{}S'.format(delay_samples, delay_samples))
+
+                filter_lines.append('{}{}{}'.format(in_pad, ','.join(parts), out_pad))
+                a_seg_pads.append(out_pad)
+
+            if len(a_seg_pads) > 1:
+                filter_lines.append(
+                    '{}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0,'
+                    'alimiter=limit=0.98:level=disabled,'
+                    'apad=whole_len={ts},atrim=start_sample=0:end_sample={ts},asetpts=PTS-STARTPTS[aout]'.format(
+                        ''.join(a_seg_pads), len(a_seg_pads), ts=total_samples
+                    )
+                )
+            else:
+                filter_lines.append(
+                    '{}alimiter=limit=0.98:level=disabled,'
+                    'apad=whole_len={ts},atrim=start_sample=0:end_sample={ts},asetpts=PTS-STARTPTS[aout]'.format(
+                        a_seg_pads[0], ts=total_samples
+                    )
+                )
+
+            filter_complex = ';'.join(filter_lines)
+            ensure_project_dirs(paths_obj)
+
+            earliest_src = sources_by_id.get(prepared[0]['clip'].get('sourceId'))
+            raw_stem = custom_name or (os.path.splitext(str(earliest_src.get('name') or ''))[0] if isinstance(earliest_src, dict) else '')
+            stem = sanitize_filename_component(raw_stem).strip()
+            stem = re.sub(r'_merged$', '', stem, flags=re.IGNORECASE).strip() or 'merged_audio'
+            target_path = get_unique_dest_path(paths_obj['sourcesDir'], '{}_merged.wav'.format(stem))
+            target_name = os.path.basename(target_path)
+            tmp_wav_path = os.path.join(
+                paths_obj['sourcesDir'],
+                '.tmp_merge_{}_{}.wav'.format(os.getpid(), secrets.token_hex(4)),
+            )
+
+            args = [ffmpeg_path, '-y', '-hide_banner', '-loglevel', 'error']
+            for p in unique_input_paths:
+                args.extend(['-i', p])
+            if sys.platform == 'win32' or len(filter_complex) > 24000:
+                filter_script_path = os.path.join(
+                    tempfile.gettempdir(),
+                    'gcut_w_merge_audio_{}_{}.ffscript'.format(os.getpid(), secrets.token_hex(4)),
+                )
+                with open(filter_script_path, 'w', encoding='utf-8') as f:
+                    f.write(filter_complex)
+                args.extend([get_ffmpeg_filter_complex_file_flag(), filter_script_path])
+            else:
+                args.extend(['-filter_complex', filter_complex])
+
+            args.extend([
+                '-map', '[aout]',
+                '-vn',
+                '-c:a', 'pcm_s16le',
+                '-ar', str(SAMPLE_RATE),
+                '-ac', '2',
+                tmp_wav_path,
+            ])
+
+            res = subprocess.run(
+                args,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=300,
+                check=False,
+                **_win_popen_kwargs(),
+            )
+            if res.returncode != 0 or not os.path.isfile(tmp_wav_path) or os.path.getsize(tmp_wav_path) == 0:
+                err_msg = (res.stderr.decode('utf-8', errors='replace') or '').strip()
+                raise RuntimeError(err_msg or 'FFmpeg exited with code {}'.format(res.returncode))
+
+            safe_replace(tmp_wav_path, target_path)
+            tmp_wav_path = None
+
+            src_obj = inspect_and_cache_source(
+                paths_obj,
+                paths_obj['id'],
+                target_path,
+                target_name,
+                'copied',
+            )
+            with project_write_lock:
+                fresh_proj = read_project_json(paths_obj)
+                if not fresh_proj:
+                    raise RuntimeError('Project not found while saving merged audio source')
+                if not isinstance(fresh_proj.get('sources'), list):
+                    fresh_proj['sources'] = []
+                fresh_proj['sources'].append(src_obj)
+                fresh_proj['updatedAt'] = iso_now()
+                write_project_json_atomic(paths_obj, fresh_proj)
+
+            return self.send_json(201, {
+                'source': src_obj,
+                'targetTrackKey': target_track_key,
+                'timelineStartFrame': min_start_frame,
+                'durationFrames': span_frames,
+                'replacedClipIds': [it['clip'].get('id') for it in prepared if it['clip'].get('id')],
+                'lockGroupId': lock_group_id or None,
+                'avLockGroupId': av_lock_group_id or None,
+            })
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)})
+        finally:
+            if tmp_wav_path and os.path.exists(tmp_wav_path):
+                try:
+                    safe_unlink(tmp_wav_path)
+                except Exception:
+                    pass
+            if filter_script_path and os.path.exists(filter_script_path):
+                try:
+                    safe_unlink(filter_script_path)
+                except Exception:
+                    pass
 
     def _handle_extract_audio(self, proj_id, source_id):
         paths_obj = get_project_paths(proj_id)
@@ -11586,8 +12587,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             has_cache = os.path.isfile(cache_path) and os.path.getsize(cache_path) > 0
             if eng == 'rife' and not is_source_natively_48fps(source) and not has_cache:
                 if not (rife_path and rife_model_dir):
+                    refresh_tool_binaries(reprobe_hw=False)
+                if not (rife_path and rife_model_dir):
                     return self.send_json(400, {
-                        'error': 'RIFE AI engine selected, but rife-ncnn-vulkan or model files were not found.'
+                        'error': _format_rife_missing_error(for_morph=False)
                     })
 
             job, queued = _enqueue_source_interpolation(paths_obj, source, eng)
@@ -11664,8 +12667,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     for s, pair_eng in in_use_pairs
                 )
                 if needs_rife and not (rife_path and rife_model_dir):
+                    refresh_tool_binaries(reprobe_hw=False)
+                if needs_rife and not (rife_path and rife_model_dir):
                     return self.send_json(400, {
-                        'error': 'RIFE AI engine selected, but rife-ncnn-vulkan or model files were not found.'
+                        'error': _format_rife_missing_error(for_morph=False)
                     })
 
                 if set_target:
@@ -12395,6 +13400,7 @@ class GCutHTTPServerIPv6(GCutHTTPServer):
 def init_runtime():
     os.makedirs(PROJECTS_ROOT, exist_ok=True)
     sync_asset_to_public('magnet.png')
+    _restore_stashed_local_tools_if_missing()
     threading.Thread(target=probe_hardware_encoders, daemon=True).start()
 
 

@@ -1,5 +1,5 @@
 {
-  "version": "1.8.1",
+  "version": "1.9.3",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
@@ -7,10 +7,96 @@
   },
   "changelog": [
     {
+      "version": "1.9.3",
+      "type": "tiny",
+      "date": "2026-12-22",
+      "title": "Expandable Transition Groups, AI Morph Setup Pop-Up & Cursor Delete Confirm",
+      "changes": [
+        "Grouped transition effects into expandable sections (Zoom Cut, Whip Pan, Glitch & Shapes, Slide, Speed Burst) collapsed by default to show only the group name, remembering each group's open/closed state across refreshes and showing an indicator dot when a collapsed group contains the active transition",
+        "Moved AI Morph Bridge to the bottom of the transition list and opened an app-styled setup pop-up to pick extra frames (2–24 / 4f, 8f, 12f, 16f presets) and engine (RIFE AI or FFmpeg Optical Flow) before generating, while keeping the bottom controls and Regenerate button in place",
+        "Replaced the browser confirmation dialog on unused Sources deletion with a compact app-styled confirmation popover centered directly over the mouse cursor",
+        "Full gCut-W Windows x64 + NVIDIA parity: preserved NVENC hardware encoding, gCut-w.log diagnostics, dual-stack IPv4/IPv6 loopback binding, native browser auto-open, WinError 32/5 retry protection, and pure-Python self-update"
+      ]
+    },
+    {
+      "version": "1.9.2",
+      "type": "tiny",
+      "date": "2026-12-22",
+      "title": "Fix RIFE Detection After Update & Auto-Restore Stashed Local Tools",
+      "changes": [
+        "Fixed auto-update so it no longer runs git stash push -u (which previously swept untracked bin/ RIFE and Real-ESRGAN binaries/models into git stash)",
+        "Added bin/, models/, rife*, and realesrgan* patterns to .gitignore so local AI binaries and models are never touched by git updates",
+        "Added safe startup Windows-safe auto-recovery that restores any previously stashed local tool files (bin/, models/, rife*, realesrgan*) from gcut-auto-backup-* stashes without overwriting existing files",
+        "Hardened RIFE and Real-ESRGAN discovery to resolve symlinks (realpath), validate .param/.bin model files, search 1-level nested container folders, and refresh tool binaries dynamically before reporting RIFE missing"
+      ]
+    },
+    {
+      "version": "1.9.1",
+      "type": "tiny",
+      "date": "2026-12-22",
+      "title": "Merge Locked Audio Clips Into 1 Audio File",
+      "changes": [
+        "Added POST /api/projects/:id/audio/merge-locked in server.py (always using a filter_complex script file on Windows) to bounce 2 or more locked audio clips (audio-only lock groups or Video + Audio lock groups with 2+ audio clips) into a single lossless 48kHz stereo WAV file preserving trims, speed, reverse, mirror, volume, fades, mutes, and exact frame timing",
+        "Added 'Merge to 1 Audio File' to the audio right-click context menu for locked audio groups, replacing the existing locked lines with a single clip from the newly created file, placing the new file at the top of Sources with waveform peaks, and supporting full Undo/Redo"
+      ]
+    },
+    {
+      "version": "1.9.0",
+      "type": "minor",
+      "date": "2026-12-22",
+      "title": "Project Tags, Auto-Open Last Project, Full-Height Color & VU Panels & Independent A0 Editing",
+      "changes": [
+        "Added custom project tags in Projects Hub with live counts (e.g., GPAW ⋅ 10), default All filter pill, always-last No tag pill, inline New Tag creation, tag deletion, and per-project tag assignment popovers without altering last-modified order",
+        "Changed startup/refresh behavior to automatically open the most recently modified project instead of showing Projects Hub on every refresh (Projects Hub opens automatically only when no projects exist)",
+        "Moved the MagSnap toggle icon directly to the left of Master Audio with matching toolbar button spacing",
+        "Added confirmation dialog before deleting any media file from Sources (distinguishing copied vs linked files)",
+        "Hidden 0 / 0° numeric badges in the Color control panel so only non-zero adjustments are shown",
+        "Expanded the Color control and stereo VU meter panels to fill 100% of vertical space beside the video preview monitor, with crisp dynamic VU canvas sizing",
+        "Enabled independent editing of A0 audio clips (edge trim handles, Trim Left/Right, Split, horizontal drag, Delete, and Duplicate) while preserving automatic video split/trim sync and muting embedded video audio when A0 is removed"
+      ]
+    },
+    {
+      "version": "1.8.3",
+      "type": "tiny",
+      "date": "2026-12-22",
+      "title": "Security Hardening (Critical & High Fixes) & New Dark/Light Emblems",
+      "changes": [
+        "Added Host allowlist (anti-DNS-rebinding), Origin and Sec-Fetch-Site validation, baseline HTTP security headers (nosniff, SAMEORIGIN, no-referrer), and per-session CSRF token (X-gCut-Token) enforcement across all mutating endpoints and /api/fs/browse in server.py",
+        "Blocked arbitrary local file reads via PUT /api/projects/:id source.path tampering, enforced allowed media extensions and cache realpath containment on streaming, and removed client-supplied texts[].assetPath handling",
+        "Hardened generated Windows PowerShell installer and manual fallback commands with PowerShell single-quoting and tool ID / GPU name sanitization to prevent command injection from special characters in filenames or directory paths",
+        "Hardened ZIP/TAR archive extraction against symlink and Zip-Slip escapes (setting follow_symlinks=False on tool tree scanning)",
+        "Hardened Windows auto-update to use private 0700 temp directories, stash uncommitted tracked local changes before reset (without -u), store update logs in Documents\\MontageStudio\\update.log, and clean up backup temp dirs in finally",
+        "Updated Dark and Light theme application logos and browser tab favicons to the new circular 3D diamond emblems with cache-busting"
+      ]
+    },
+    {
+      "version": "1.8.2",
+      "type": "tiny",
+      "date": "2026-12-22",
+      "title": "Compact 75% Audio Lanes, Gray TXT Icon & Full-Space Text Settings Panel",
+      "changes": [
+        "Reduced all Audio timeline lane heights (A0–A3) to 75% of their previous height (A0: 35px → 26px, A1–A3: 38px → 29px) and scaled audio clips, headers, beat offsets, lock spans, and timeline section height to reclaim vertical space for the preview monitor",
+        "Changed the TXT track badge, Add Text button, and TXT inspector pill from yellow to neutral gray to match the FX toolbar controls",
+        "Expanded the Text settings panel to fill all available width and height to the right of the video preview and automatically hid the L/R VU meter while editing text"
+      ]
+    },
+    {
       "version": "1.8.1",
       "type": "tiny",
       "date": "2026-12-22",
-      "title": "Launcher Diagnostics Log (gCut-w.log) & Dual-Stack IPv4/IPv6 Startup Fix",
+      "title": "Compact Toolbar, 48p Queue Pop-Up, Expanded Video Preview & Timeline Start/End Fades",
+      "changes": [
+        "Simplified top toolbar labels to stay cleanly on one line: FPS badge shows icon + RIFE or FFmpeg, 48p conversion pill shows '48 fp XX%' with active engine color and opens a per-file progress queue pop-up on click, PNG 1080p shortened to PNG, Export MP4 shortened to Export, and MagSnap shows icon only",
+        "Moved Undo and Redo buttons into the transport bar under the video preview monitor",
+        "Added double-click Expanded Video Preview Mode on timeline playback showing the video across the top workspace with a video-only bottom timeline (no audio lanes) and overlay Play, Pause, Trim Left, Split, Trim Right, and Exit controls",
+        "Enabled Fade Black and Fade White connection effects on the start of the first video clip (first X frames) and end of the last video clip (last X frames) with live preview and matching 24p/48p and chunked FFmpeg export without altering timeline duration"
+      ]
+    },
+    {
+      "version": "1.8.1-win",
+      "type": "tiny",
+      "date": "2026-12-22",
+      "title": "gCut-W Launcher Diagnostics Log (gCut-w.log) & Dual-Stack IPv4/IPv6 Startup Fix",
       "changes": [
         "Added automatic gCut-w.log diagnostic logging in the gCut-W source directory capturing launcher steps, Python discovery, server startup, NVENC probe results, HTTP 5xx errors, and runtime tracebacks",
         "Added dual-stack IPv4 (127.0.0.1) + IPv6 (::1) loopback binding in server.py to eliminate the ~2-second Windows 11 localhost IPv6 fallback delay",
