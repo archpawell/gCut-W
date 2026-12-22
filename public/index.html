@@ -1,0 +1,2275 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>gCut-W — Windows Video Editor</title>
+  <link rel="icon" id="app-favicon" type="image/png" href="/LOGO_B.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Google+Sans+Mono:wght@400;500;600&family=Google+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="preload" as="font" type="font/woff2" href="/fonts/material-symbols-rounded.woff2?v=20261222c" crossorigin />
+  <link rel="stylesheet" href="/styles.css?v=20261222c" />
+</head>
+<body>
+  <!-- Missing FFmpeg Warning Banner -->
+  <div id="ffmpegBanner" class="system-banner hidden" role="alert">
+    <span class="material-symbols-rounded">warning</span>
+    <span id="ffmpegBannerText">FFmpeg / FFprobe not found. Register binaries in Tools Setup or install via <code>winget install Gyan.FFmpeg</code>.</span>
+    <button id="bannerOpenToolsBtn" type="button" class="btn btn-outlined btn-sm" style="margin-left:auto;">Open Tools Setup</button>
+  </div>
+
+  <!-- Top Application Toolbar -->
+  <header class="top-toolbar">
+    <div class="toolbar-left">
+      <div class="brand-chip">
+        <span class="brand-logo-wrap">
+          <img id="brandLogoImg" src="/LOGO_B.jpg" alt="gCut-W" class="brand-logo" />
+        </span>
+        <span class="brand-title">gCut-W</span>
+        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.8.0</button>
+      </div>
+      <div class="project-pill">
+        <span id="activeProjectName" class="project-name-label">Loading...</span>
+        <button id="projectFpsBtn" type="button" class="btn btn-outlined btn-sm project-fps-btn" title="Project Frame Rate &amp; Interpolation Settings">
+          <span class="material-symbols-rounded">speed</span>
+          <span id="projectFpsBadgeText">24 fps</span>
+        </button>
+        <button id="projectsBtn" class="btn btn-tonal btn-sm" title="Switch or manage projects">
+          <span class="material-symbols-rounded">folder_open</span>
+          <span>Projects</span>
+        </button>
+      </div>
+      <div id="saveStatusBadge" class="save-badge saved" data-tooltip="Saved — Auto-saves 2s after edits" aria-label="Saved — Auto-saves 2s after edits" tabindex="0">
+        <span id="saveStatusIcon" class="material-symbols-rounded save-icon">cloud_done</span>
+      </div>
+      <div id="interpStatusBadge" class="interp-badge hidden" title="48 fps background interpolation progress">
+        <span class="material-symbols-rounded interp-spin">autorenew</span>
+        <span id="interpStatusText">Interpolating 48 fps...</span>
+      </div>
+    </div>
+
+    <div class="toolbar-center">
+      <button id="undoBtn" class="icon-btn" title="Undo (Ctrl+Z)" disabled>
+        <span class="material-symbols-rounded">undo</span>
+      </button>
+      <button id="redoBtn" class="icon-btn" title="Redo (Ctrl+Shift+Z)" disabled>
+        <span class="material-symbols-rounded">redo</span>
+      </button>
+      <div class="toolbar-divider"></div>
+      <button id="snapToggleBtn" class="btn btn-toggle btn-sm btn-magsnap active" title="Magnetic Snapping (~8px)">
+        <img id="magSnapIcon" class="magsnap-icon" src="/magnet.png" alt="" width="13" height="13" />
+        <span>MagSnap</span>
+      </button>
+    </div>
+
+    <div class="toolbar-right">
+      <button id="masterAudioBtn" class="btn btn-outlined btn-sm master-audio-btn" title="Local Song &amp; Clip Audio Mastering Studio">
+        <span class="material-symbols-rounded">graphic_eq</span>
+        <span>Master Audio</span>
+      </button>
+      <button id="toolsSetupBtn" class="btn btn-outlined btn-sm tools-setup-btn" title="Mastering Tools Setup &amp; Zero-Console Registration">
+        <span class="material-symbols-rounded">build</span>
+        <span>Tools</span>
+        <span id="toolsSetupStatusDot" class="tools-status-dot missing" title="Tool status"></span>
+      </button>
+      <button id="pngConvertBtn" class="btn btn-outlined btn-sm png-convert-btn" title="Convert 4K PNGs to 1920×1080 PNG">
+        <span class="material-symbols-rounded">photo_size_select_large</span>
+        <span>PNG 1080p</span>
+      </button>
+      <button id="gCropBtn" class="btn btn-outlined btn-sm gcrop-btn" title="Open gCrop — 4K Aspect Ratio Image Cropper">
+        <span class="material-symbols-rounded">crop</span>
+        <span>gCrop</span>
+      </button>
+      <button id="updateAppBtn" class="btn btn-outlined btn-sm update-app-btn" title="Pull latest gCut-W update from GitHub and restart">
+        <span class="material-symbols-rounded">system_update_alt</span>
+        <span>Update</span>
+      </button>
+      <button id="themeToggleBtn" class="icon-btn" title="Toggle Day / Night Mode">
+        <span id="themeIcon" class="material-symbols-rounded">light_mode</span>
+      </button>
+      <div class="export-btn-group">
+        <button id="exportModalBtn" class="btn btn-primary btn-sm" title="One-click Export (1080p • H.264 • High Quality • 192k AAC)">
+          <span class="material-symbols-rounded">ios_share</span>
+          <span>Export MP4</span>
+        </button>
+        <button id="customExportBtn" class="btn btn-tonal btn-sm custom-export-trigger-btn" title="Custom Export Settings (Resolution, Codec, CRF/Bitrate, Audio)">
+          <span class="material-symbols-rounded">tune</span>
+          <span>Custom</span>
+        </button>
+        <button id="exportHistoryBtn" class="btn btn-outlined btn-sm export-history-btn" title="View previously exported MP4 files">
+          <span class="material-symbols-rounded">history</span>
+          <span>History</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Upper Split Workspace -->
+  <main class="studio-main">
+    <section class="upper-split">
+      <!-- Left 30%: Sources Media Bin -->
+      <aside class="sources-panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <span class="material-symbols-rounded">perm_media</span>
+            <h2>Sources</h2>
+            <span id="sourceCountPill" class="count-pill">0</span>
+          </div>
+          <div class="panel-actions">
+            <button id="verifySourcesBtn" class="icon-btn icon-btn-sm" data-tooltip="Verify source files" aria-label="Verify source files">
+              <span class="material-symbols-rounded">fact_check</span>
+            </button>
+            <button id="addFromDiskBtn" class="btn btn-tonal btn-sm" title="Browse folders (Downloads, Drives)">
+              <span class="material-symbols-rounded">add</span>
+              <span>Add from Disk</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Sources Filename Filter -->
+        <div class="sources-search-wrap">
+          <span class="material-symbols-rounded sources-search-icon">search</span>
+          <input
+            id="sourcesSearchInput"
+            type="text"
+            class="sources-search-input"
+            placeholder="Filter sources by filename..."
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Filter sources by filename"
+          />
+          <button id="sourcesSearchClearBtn" type="button" class="sources-search-clear hidden" title="Clear filter" aria-label="Clear filter">
+            <span class="material-symbols-rounded">close</span>
+          </button>
+        </div>
+
+        <!-- Sources Usage & Media Type Filters -->
+        <div class="sources-filters-bar">
+          <div id="sourcesUsageFilterGroup" class="sources-seg-group" role="group" aria-label="Filter sources by usage">
+            <button type="button" class="sources-seg-btn active" data-usage-filter="all">All</button>
+            <button type="button" class="sources-seg-btn" data-usage-filter="used">Used</button>
+            <button type="button" class="sources-seg-btn" data-usage-filter="unused">Unused</button>
+          </div>
+          <div id="sourcesTypeFilterGroup" class="sources-seg-group" role="group" aria-label="Filter sources by media type">
+            <button type="button" class="sources-seg-btn active" data-type-filter="all">ALL</button>
+            <button type="button" class="sources-seg-btn" data-type-filter="video">VID</button>
+            <button type="button" class="sources-seg-btn" data-type-filter="audio">AUD</button>
+          </div>
+        </div>
+
+        <!-- Explorer Drag-and-Drop Dropzone -->
+        <div id="finderDropZone" class="finder-dropzone">
+          <span class="material-symbols-rounded drop-icon">drive_folder_upload</span>
+          <div class="drop-copy">
+            <strong>Drop from Windows Explorer</strong>
+            <span>Up to 10 clips (.mp4, .mov, .mkv, .wav, .mp3, .m4a)</span>
+          </div>
+          <input
+            id="finderFileInput"
+            type="file"
+            multiple
+            accept=".mp4,.mov,.mkv,.wav,.mp3,.m4a"
+            class="hidden"
+          />
+        </div>
+
+        <div id="sourcesList" class="sources-list">
+          <div class="empty-hint">No media in this project yet. Drop files from Explorer or click "+ Add from Disk".</div>
+        </div>
+      </aside>
+
+      <!-- Right 70%: Preview Monitor + Stereo VU Meter + Transport -->
+      <section class="preview-panel">
+        <div class="monitor-row">
+          <div class="stage-wrapper">
+            <div id="previewFullscreenContainer" class="preview-fullscreen-container">
+              <div id="previewStage" class="preview-stage">
+                <div id="previewVideoLayer" class="preview-video-layer">
+                  <video id="videoPlayerA" class="stage-video active" playsinline preload="auto"></video>
+                  <video id="videoPlayerB" class="stage-video" playsinline preload="auto"></video>
+                  <canvas id="previewBridgeCanvas" class="stage-bridge-canvas hidden"></canvas>
+                  <canvas id="previewTextUnderCanvas" class="preview-text-canvas preview-text-under-canvas hidden" width="1920" height="1080"></canvas>
+                </div>
+                <audio id="sourceAudioPlayer" preload="auto"></audio>
+                <div id="previewFilterOverlay" class="preview-filter-overlay"></div>
+                <canvas id="previewFxCanvas" class="preview-fx-canvas hidden" width="320" height="180"></canvas>
+                <canvas id="previewTextOverCanvas" class="preview-text-canvas preview-text-over-canvas hidden" width="1920" height="1080"></canvas>
+                <div id="previewTextGuides" class="preview-text-guides hidden" aria-hidden="true">
+                  <div class="text-guide-v"></div>
+                  <div class="text-guide-h"></div>
+                  <div id="previewTextSelectionBox" class="text-selection-box hidden"></div>
+                </div>
+                <div id="previewTransitionOverlay" class="preview-transition-overlay"></div>
+                <div id="previewEmptyOverlay" class="preview-empty">
+                  <span class="material-symbols-rounded">videocam_off</span>
+                  <p>Video Track is empty — drag a video clip from Sources to Video Track</p>
+                </div>
+                <div id="sourceAudioOverlay" class="source-audio-overlay hidden">
+                  <div class="source-audio-card">
+                    <div class="source-audio-head">
+                      <span class="material-symbols-rounded source-audio-icon">graphic_eq</span>
+                      <div class="source-audio-meta">
+                        <strong id="sourceAudioTitle" class="source-audio-title">Audio Source</strong>
+                        <span id="sourceAudioSub" class="source-audio-sub">48kHz Stereo</span>
+                      </div>
+                    </div>
+                    <canvas id="sourceAudioWaveCanvas" class="source-audio-wave-canvas" width="640" height="110" title="Click or drag to seek audio"></canvas>
+                  </div>
+                </div>
+                <div id="previewClipBadge" class="preview-clip-badge hidden"></div>
+              </div>
+              <div id="fullscreenHud" class="fullscreen-hud hidden">
+                <button id="fsPlayPauseBtn" class="fs-hud-btn" type="button" title="Play / Pause (Space)">
+                  <span id="fsPlayPauseIcon" class="material-symbols-rounded">play_arrow</span>
+                  <span id="fsPlayPauseLabel">Play</span>
+                </button>
+                <button id="fsExitBtn" class="fs-hud-btn" type="button" title="Exit Full Screen (Esc)">
+                  <span class="material-symbols-rounded">fullscreen_exit</span>
+                  <span>Exit Full Screen</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Per-Clip Color Grading Panel -->
+          <aside id="colorGradingPanel" class="color-grading-panel" aria-label="Color Grading">
+            <div class="cg-header">
+              <div class="cg-title-row">
+                <span class="material-symbols-rounded">tune</span>
+                <span class="cg-title">Color</span>
+              </div>
+              <button id="cgResetAllBtn" type="button" class="btn btn-outlined btn-xs" title="Reset Exposure, Saturation, Contrast, Hue, Red, Green, Blue to 0" disabled>Reset</button>
+            </div>
+            <div id="cgClipTargetLabel" class="cg-clip-target">No video clip</div>
+
+            <div class="cg-sliders">
+              <div class="cg-group">
+                <label class="cg-label" for="cgExposureSlider">Exposure</label>
+                <button type="button" class="cg-sign-btn" data-cg-field="exposure" data-cg-step="-1" title="Decrease Exposure by 1" aria-label="Decrease Exposure by 1" disabled>−</button>
+                <input id="cgExposureSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Exposure to 0" disabled />
+                <button type="button" class="cg-sign-btn" data-cg-field="exposure" data-cg-step="1" title="Increase Exposure by 1" aria-label="Increase Exposure by 1" disabled>+</button>
+                <span id="cgExposureVal" class="cg-val-badge">0</span>
+              </div>
+
+              <div class="cg-group">
+                <label class="cg-label" for="cgSaturationSlider">Saturation</label>
+                <button type="button" class="cg-sign-btn" data-cg-field="saturation" data-cg-step="-1" title="Decrease Saturation by 1" aria-label="Decrease Saturation by 1" disabled>−</button>
+                <input id="cgSaturationSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Saturation to 0" disabled />
+                <button type="button" class="cg-sign-btn" data-cg-field="saturation" data-cg-step="1" title="Increase Saturation by 1" aria-label="Increase Saturation by 1" disabled>+</button>
+                <span id="cgSaturationVal" class="cg-val-badge">0</span>
+              </div>
+
+              <div class="cg-group">
+                <label class="cg-label" for="cgContrastSlider">Contrast</label>
+                <button type="button" class="cg-sign-btn" data-cg-field="contrast" data-cg-step="-1" title="Decrease Contrast by 1" aria-label="Decrease Contrast by 1" disabled>−</button>
+                <input id="cgContrastSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Contrast to 0" disabled />
+                <button type="button" class="cg-sign-btn" data-cg-field="contrast" data-cg-step="1" title="Increase Contrast by 1" aria-label="Increase Contrast by 1" disabled>+</button>
+                <span id="cgContrastVal" class="cg-val-badge">0</span>
+              </div>
+
+              <div class="cg-group">
+                <label class="cg-label" for="cgHueSlider">Hue</label>
+                <button type="button" class="cg-sign-btn" data-cg-field="hue" data-cg-step="-1" title="Decrease Hue by 1°" aria-label="Decrease Hue by 1 degree" disabled>−</button>
+                <input id="cgHueSlider" class="cg-slider" type="range" min="-180" max="180" step="1" value="0" title="Double-click to reset Hue to 0°" disabled />
+                <button type="button" class="cg-sign-btn" data-cg-field="hue" data-cg-step="1" title="Increase Hue by 1°" aria-label="Increase Hue by 1 degree" disabled>+</button>
+                <span id="cgHueVal" class="cg-val-badge">0°</span>
+              </div>
+
+              <div class="cg-group">
+                <label class="cg-label" for="cgRedSlider">Red</label>
+                <button type="button" class="cg-sign-btn" data-cg-field="red" data-cg-step="-1" title="Decrease Red by 1" aria-label="Decrease Red by 1" disabled>−</button>
+                <input id="cgRedSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Red to 0" disabled />
+                <button type="button" class="cg-sign-btn" data-cg-field="red" data-cg-step="1" title="Increase Red by 1" aria-label="Increase Red by 1" disabled>+</button>
+                <span id="cgRedVal" class="cg-val-badge">0</span>
+              </div>
+
+              <div class="cg-group">
+                <label class="cg-label" for="cgGreenSlider">Green</label>
+                <button type="button" class="cg-sign-btn" data-cg-field="green" data-cg-step="-1" title="Decrease Green by 1" aria-label="Decrease Green by 1" disabled>−</button>
+                <input id="cgGreenSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Green to 0" disabled />
+                <button type="button" class="cg-sign-btn" data-cg-field="green" data-cg-step="1" title="Increase Green by 1" aria-label="Increase Green by 1" disabled>+</button>
+                <span id="cgGreenVal" class="cg-val-badge">0</span>
+              </div>
+
+              <div class="cg-group">
+                <label class="cg-label" for="cgBlueSlider">Blue</label>
+                <button type="button" class="cg-sign-btn" data-cg-field="blue" data-cg-step="-1" title="Decrease Blue by 1" aria-label="Decrease Blue by 1" disabled>−</button>
+                <input id="cgBlueSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Blue to 0" disabled />
+                <button type="button" class="cg-sign-btn" data-cg-field="blue" data-cg-step="1" title="Increase Blue by 1" aria-label="Increase Blue by 1" disabled>+</button>
+                <span id="cgBlueVal" class="cg-val-badge">0</span>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Per-Clip Text & Titles Inspector Panel (swaps with Color panel when a text clip is selected) -->
+          <aside id="textInspectorPanel" class="text-inspector-panel hidden" aria-label="Text Inspector">
+            <div class="cg-header">
+              <div class="cg-title-row">
+                <span class="material-symbols-rounded">title</span>
+                <span class="cg-title">Text</span>
+              </div>
+              <div class="txt-header-actions">
+                <button id="txtDuplicateBtn" type="button" class="btn btn-outlined btn-xs" title="Duplicate Text Clip">Dup</button>
+                <button id="txtCloseBtn" type="button" class="btn btn-outlined btn-xs" title="Back to Color Panel">Done</button>
+              </div>
+            </div>
+
+            <div class="txt-form">
+              <div class="txt-row-2">
+                <label class="txt-field">
+                  <span>Template</span>
+                  <select id="txtTemplateSelect" class="select-sm">
+                    <option value="act_center">Act / Chapter</option>
+                    <option value="lower_third">Lower Third</option>
+                    <option value="credits_scroll">Credits Scroll</option>
+                    <option value="end_card">End Card</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </label>
+                <div class="txt-field">
+                  <span>Layer vs FX</span>
+                  <div class="txt-seg-group" role="group" aria-label="Text layer order with Video FX">
+                    <button id="txtLayerAboveBtn" type="button" class="txt-seg-btn active" title="Render text above Video FX">Above FX</button>
+                    <button id="txtLayerUnderBtn" type="button" class="txt-seg-btn" title="Render text under Video FX (affected by Fog, Sepia, B&amp;W, Blur, etc.)">Under FX</button>
+                  </div>
+                </div>
+              </div>
+
+              <label class="txt-field">
+                <span id="txtMainLabel">Main Text</span>
+                <textarea id="txtMainInput" class="txt-textarea" rows="2" placeholder="Enter title text..."></textarea>
+              </label>
+              <label id="txtSubWrap" class="txt-field">
+                <span>Subtitle</span>
+                <input id="txtSubInput" type="text" class="txt-input" placeholder="Optional subtitle..." />
+              </label>
+
+              <div class="txt-font-row">
+                <label class="txt-field" style="flex:1;min-width:0;">
+                  <span>Font</span>
+                  <select id="txtFontSelect" class="select-sm"></select>
+                </label>
+                <button id="txtUploadFontBtn" type="button" class="icon-btn icon-btn-sm txt-font-btn" title="Upload Custom Font (.ttf, .otf, .woff2, .woff)">
+                  <span class="material-symbols-rounded">upload_file</span>
+                </button>
+                <button id="txtDeleteFontBtn" type="button" class="icon-btn icon-btn-sm txt-font-btn hidden" title="Delete Selected Custom Font">
+                  <span class="material-symbols-rounded">delete</span>
+                </button>
+                <input id="customFontUploadInput" type="file" accept=".ttf,.otf,.woff2,.woff" class="hidden" />
+              </div>
+
+              <div class="txt-style-row">
+                <select id="txtWeightSelect" class="select-sm" title="Font Weight">
+                  <option value="400">Regular</option>
+                  <option value="600">SemiBold</option>
+                  <option value="700">Bold</option>
+                </select>
+                <button id="txtItalicBtn" type="button" class="txt-mini-toggle" title="Italic">
+                  <span class="material-symbols-rounded">format_italic</span>
+                </button>
+                <button id="txtUppercaseBtn" type="button" class="txt-mini-toggle" title="Uppercase">AA</button>
+                <div class="txt-seg-group txt-align-group" role="group" aria-label="Text align">
+                  <button id="txtAlignLeftBtn" type="button" class="txt-seg-btn" data-align="left" title="Align Left">L</button>
+                  <button id="txtAlignCenterBtn" type="button" class="txt-seg-btn active" data-align="center" title="Align Center">C</button>
+                  <button id="txtAlignRightBtn" type="button" class="txt-seg-btn" data-align="right" title="Align Right">R</button>
+                </div>
+              </div>
+
+              <div class="txt-row-4">
+                <label class="txt-field"><span>Size</span><input id="txtFontSizeInput" type="number" min="12" max="260" step="1" class="txt-num" /></label>
+                <label class="txt-field"><span>Sub</span><input id="txtSubSizeInput" type="number" min="10" max="160" step="1" class="txt-num" /></label>
+                <label class="txt-field"><span>Track</span><input id="txtLetterSpacingInput" type="number" min="-10" max="60" step="0.5" class="txt-num" /></label>
+                <label class="txt-field"><span>Line</span><input id="txtLineHeightInput" type="number" min="0.8" max="3" step="0.05" class="txt-num" /></label>
+              </div>
+
+              <div class="txt-row-3">
+                <label class="txt-field"><span>Color</span><input id="txtColorInput" type="color" class="txt-color" value="#ffffff" /></label>
+                <label class="txt-field">
+                  <span class="txt-check-inline"><input id="txtGradientToggle" type="checkbox" /> Grad</span>
+                  <input id="txtGradientColor2Input" type="color" class="txt-color" value="#d9b56c" />
+                </label>
+                <label class="txt-field"><span>Opacity</span><input id="txtOpacityInput" type="number" min="0" max="100" step="5" class="txt-num" /></label>
+              </div>
+
+              <div class="txt-row-3">
+                <label class="txt-field"><span>Stroke</span><input id="txtStrokeWidthInput" type="number" min="0" max="24" step="0.5" class="txt-num" /></label>
+                <label class="txt-field"><span>S.Col</span><input id="txtStrokeColorInput" type="color" class="txt-color" value="#000000" /></label>
+                <label class="txt-field">
+                  <span class="txt-check-inline"><input id="txtShadowToggle" type="checkbox" /> Shad</span>
+                  <input id="txtShadowBlurInput" type="number" min="0" max="60" step="1" class="txt-num" title="Shadow Blur" />
+                </label>
+              </div>
+
+              <div class="txt-row-3">
+                <label class="txt-field">
+                  <span class="txt-check-inline"><input id="txtBoxToggle" type="checkbox" /> Box</span>
+                  <input id="txtBoxColorInput" type="color" class="txt-color" value="#0e1116" />
+                </label>
+                <label class="txt-field"><span>B.Alpha</span><input id="txtBoxOpacityInput" type="number" min="0" max="100" step="5" class="txt-num" /></label>
+                <label class="txt-field"><span>Radius</span><input id="txtBoxRadiusInput" type="number" min="0" max="80" step="1" class="txt-num" /></label>
+              </div>
+
+              <div class="txt-row-3">
+                <label class="txt-field">
+                  <span class="txt-check-inline"><input id="txtAccentBarToggle" type="checkbox" /> Bar</span>
+                  <input id="txtAccentColorInput" type="color" class="txt-color" value="#f5b942" />
+                </label>
+                <label class="txt-field">
+                  <span class="txt-check-inline"><input id="txtDividerToggle" type="checkbox" /> Line</span>
+                  <span class="txt-mini-muted">Divider</span>
+                </label>
+                <label class="txt-field"><span>Dim %</span><input id="txtDimBackdropInput" type="number" min="0" max="100" step="5" class="txt-num" /></label>
+              </div>
+
+              <div class="txt-row-2">
+                <label class="txt-field"><span>Pos X %</span><input id="txtPosXInput" type="number" min="0" max="100" step="1" class="txt-num" /></label>
+                <label class="txt-field"><span>Pos Y %</span><input id="txtPosYInput" type="number" min="0" max="100" step="1" class="txt-num" /></label>
+              </div>
+              <div class="txt-pos-presets" role="group" aria-label="Quick text position">
+                <button type="button" class="txt-preset-btn" data-pos-x="0.06" data-pos-y="0.12" data-pos-align="left">TL</button>
+                <button type="button" class="txt-preset-btn" data-pos-x="0.5" data-pos-y="0.12" data-pos-align="center">TC</button>
+                <button type="button" class="txt-preset-btn" data-pos-x="0.94" data-pos-y="0.12" data-pos-align="right">TR</button>
+                <button type="button" class="txt-preset-btn" data-pos-x="0.5" data-pos-y="0.5" data-pos-align="center">C</button>
+                <button type="button" class="txt-preset-btn" data-pos-x="0.06" data-pos-y="0.82" data-pos-align="left">BL</button>
+                <button type="button" class="txt-preset-btn" data-pos-x="0.5" data-pos-y="0.82" data-pos-align="center">BC</button>
+                <button type="button" class="txt-preset-btn" data-pos-x="0.94" data-pos-y="0.82" data-pos-align="right">BR</button>
+              </div>
+
+              <div class="txt-row-anim">
+                <label class="txt-field" style="flex:1;">
+                  <span>In Anim</span>
+                  <select id="txtAnimInSelect" class="select-sm"></select>
+                </label>
+                <label class="txt-field" style="width:52px;">
+                  <span>Frames</span>
+                  <input id="txtAnimInFramesInput" type="number" min="0" max="240" step="1" class="txt-num" />
+                </label>
+              </div>
+              <div class="txt-row-anim">
+                <label class="txt-field" style="flex:1;">
+                  <span>Out Anim</span>
+                  <select id="txtAnimOutSelect" class="select-sm"></select>
+                </label>
+                <label class="txt-field" style="width:52px;">
+                  <span>Frames</span>
+                  <input id="txtAnimOutFramesInput" type="number" min="0" max="240" step="1" class="txt-num" />
+                </label>
+              </div>
+              <div id="txtKineticNote" class="txt-kinetic-note hidden">Kinetic animation renders frame-accurate alpha on Export.</div>
+            </div>
+          </aside>
+
+          <!-- Stereo L/R Peak VU Meter -->
+          <div class="vu-panel" title="Live Stereo Peak / VU Meter">
+            <span class="vu-label">VU</span>
+            <canvas id="vuMeterCanvas" width="54" height="260"></canvas>
+            <div class="vu-channels">
+              <span>L</span>
+              <span>R</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Source Preview Scrubber Bar (shown only when previewing a single Source video) -->
+        <div id="sourceProgressBarWrap" class="source-progress-wrap hidden" aria-label="Source Preview Progress">
+          <span class="source-progress-badge">SOURCE</span>
+          <span id="sourceProgressCurrent" class="source-progress-time">00:00:00:00</span>
+          <input id="sourceProgressSlider" type="range" min="0" max="100" step="0.01" value="0" class="source-progress-slider" title="Drag or click to seek source preview" />
+          <span id="sourceProgressDuration" class="source-progress-time">00:00:00:00</span>
+          <button id="exitSourcePreviewBtn" type="button" class="btn btn-outlined btn-xs" title="Return to Timeline Preview">Timeline</button>
+        </div>
+
+        <!-- Transport Bar -->
+        <div class="transport-bar">
+          <div class="timecode-box">
+            <span id="currentTimecode" class="timecode-main">00:00:00:00</span>
+            <span class="timecode-sep">/</span>
+            <span id="totalTimecode" class="timecode-total">00:00:00:00</span>
+            <span id="frameCounterBadge" class="frame-badge">Frame 0</span>
+          </div>
+
+          <div class="transport-controls">
+            <button id="jumpStartBtn" class="icon-btn" title="Jump to Start (Home)">
+              <span class="material-symbols-rounded">skip_previous</span>
+            </button>
+            <button id="stepBackBtn" class="btn btn-outlined btn-sm" title="Step -1 Frame (Left Arrow)">
+              <span class="material-symbols-rounded">chevron_left</span>
+              <span>-1f</span>
+            </button>
+            <button id="playPauseBtn" class="btn btn-primary btn-play" title="Play / Pause (Space)">
+              <span id="playPauseIcon" class="material-symbols-rounded">play_arrow</span>
+            </button>
+            <button id="stepForwardBtn" class="btn btn-outlined btn-sm" title="Step +1 Frame (Right Arrow)">
+              <span>+1f</span>
+              <span class="material-symbols-rounded">chevron_right</span>
+            </button>
+            <div class="toolbar-divider"></div>
+            <button id="trimLeftBtn" class="btn btn-tonal btn-sm" title="Trim Left at Playhead ([)">
+              <span class="material-symbols-rounded">first_page</span>
+              <span>Trim Left ([)</span>
+            </button>
+            <button id="splitBtn" class="btn btn-tonal btn-sm" title="Split Selected or Playhead Clip (S)">
+              <span class="material-symbols-rounded">content_cut</span>
+              <span>Split (S)</span>
+            </button>
+            <button id="trimRightBtn" class="btn btn-tonal btn-sm" title="Trim Right at Playhead (])">
+              <span>Trim Right (])</span>
+              <span class="material-symbols-rounded">last_page</span>
+            </button>
+          </div>
+
+          <div class="transport-meta">
+            <span class="fps-pill">1920×1080 • 24 fps</span>
+            <button id="fullscreenBtn" class="icon-btn transport-fullscreen-btn" type="button" title="Full Screen 16:9 Preview">
+              <span class="material-symbols-rounded">fullscreen</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- Bottom Workspace: Single-Row Timeline Toolbar + 5-Track Canvas -->
+    <section class="timeline-section">
+      <div id="clipInspector" class="timeline-toolbar">
+        <div class="timeline-toolbar-left">
+          <span class="timeline-brand">
+            <span class="material-symbols-rounded">view_timeline</span>
+            <span class="timeline-title">Timeline</span>
+          </span>
+
+          <div class="inspector-ident hidden" id="inspectorIdent">
+            <span id="inspectorTrackBadge" class="track-pill">V1</span>
+            <strong id="inspectorClipName" class="inspector-title">Clip</strong>
+            <span id="inspectorClipRange" class="inspector-sub">0f → 120f</span>
+          </div>
+
+          <button id="trackBtnFx" type="button" class="btn btn-tonal btn-sm btn-add-fx" title="Add Video Filter (Fog, Sepia, Black &amp; White) at playhead">
+            <span class="material-symbols-rounded">auto_fix_high</span>
+            <span>Add FX</span>
+          </button>
+
+          <button id="trackBtnText" type="button" class="btn btn-tonal btn-sm btn-add-text" title="Add Text / Title Over Video at playhead">
+            <span class="material-symbols-rounded">title</span>
+            <span>Add Text</span>
+          </button>
+
+          <div class="inspector-empty timeline-selection-hint" id="inspectorEmpty">
+            <span class="material-symbols-rounded">tune</span>
+            <span>Select any clip on Video Track or Audio 1–3 to adjust speed, reverse, volume, or fades.</span>
+          </div>
+
+          <div class="inspector-controls hidden" id="inspectorControls">
+            <!-- Video Speed & Reverse (Track 1 only) -->
+            <div id="videoInspectorGroup" class="inspector-group hidden">
+              <label class="ctrl-label">
+                <span>Speed</span>
+                <select id="speedPresetSelect" class="select-sm">
+                  <option value="0.25">0.25x</option>
+                  <option value="0.5">0.5x</option>
+                  <option value="0.75">0.75x</option>
+                  <option value="1">1.0x</option>
+                  <option value="1.5">1.5x</option>
+                  <option value="2">2.0x</option>
+                  <option value="4">4.0x</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </label>
+              <input
+                id="speedFineInput"
+                type="number"
+                min="0.25"
+                max="4"
+                step="0.05"
+                value="1"
+                class="input-num-sm"
+                title="Fine playback speed (0.25x to 4.0x)"
+              />
+              <button id="reverseToggleBtn" class="btn btn-toggle btn-sm" title="Toggle Reverse Playback">
+                <span class="material-symbols-rounded">replay</span>
+                <span>Reverse</span>
+              </button>
+              <button id="mirrorToggleBtn" class="btn btn-toggle btn-sm" title="Mirror Horizontally (Left-Right Flip)">
+                <span class="material-symbols-rounded">flip</span>
+                <span>Mirror</span>
+              </button>
+            </div>
+
+            <!-- Audio Volume & Fades (A0 / A1 / A2 / A3, or Track 1 with unlinked embedded audio) -->
+            <div id="audioInspectorGroup" class="inspector-group hidden">
+              <button id="clipMuteToggleBtn" type="button" class="btn btn-toggle btn-sm" title="Mute / Unmute Selected Audio Clip">
+                <span id="clipMuteIcon" class="material-symbols-rounded">volume_up</span>
+                <span id="clipMuteLabel">Mute</span>
+              </button>
+              <div class="ctrl-label volume-ctrl-group">
+                <button id="volumeMinusBtn" type="button" class="vol-sign-btn" data-vol-step="-1" title="Decrease Volume by 1%" aria-label="Decrease Volume by 1 percent">−</button>
+                <input id="volumeRange" type="range" min="0" max="200" step="1" value="100" aria-label="Clip Volume" />
+                <button id="volumePlusBtn" type="button" class="vol-sign-btn" data-vol-step="1" title="Increase Volume by 1%" aria-label="Increase Volume by 1 percent">+</button>
+                <span id="volumeLabel" class="val-readout">100%</span>
+              </div>
+              <label class="ctrl-label" title="Fade-In (0.1s step)">
+                <span>Fade In</span>
+                <input id="fadeInInput" type="number" min="0" max="60" step="0.1" value="0.0" class="input-num-sm" />
+                <span class="unit-label">s</span>
+              </label>
+              <label class="ctrl-label" title="Fade-Out (0.1s step)">
+                <span>Fade Out</span>
+                <input id="fadeOutInput" type="number" min="0" max="60" step="0.1" value="0.0" class="input-num-sm" />
+                <span class="unit-label">s</span>
+              </label>
+            </div>
+
+            <!-- Video Filter Segment Inspector (5px FX Strip) -->
+            <div id="filterInspectorGroup" class="inspector-group hidden" title="Drag bar to move • Drag edges to resize">
+              <label class="ctrl-label">
+                <span>Filter Type</span>
+                <select id="filterTypeSelect" class="select-sm">
+                  <option value="fog">Fog (Mist Veil)</option>
+                  <option value="sepia">Sepia</option>
+                  <option value="bw">Black &amp; White</option>
+                  <option value="vignette">Vignette</option>
+                  <option value="shake">Camera / Beat Shake</option>
+                  <option value="halo">Halo / Dreamy Glow</option>
+                  <option value="chromatic">Chromatic Aberration</option>
+                  <option value="vhs">Retro VHS</option>
+                  <option value="retro_dv">Retro DV</option>
+                  <option value="film_grain">Film Grain</option>
+                  <option value="blur">Gaussian / Lens Blur</option>
+                  <option value="blur_io">Blur In-Out</option>
+                  <option value="light_leak">Light Leaks / Film Burn</option>
+                  <option value="film_dust">Film Dust &amp; Scratches</option>
+                  <option value="strobe">Strobe / Flash Pulse</option>
+                </select>
+              </label>
+              <label class="ctrl-label" title="Filter intensity / transparency (0% = off, 100% = full effect, 5% step)">
+                <span>Transparency</span>
+                <input id="filterOpacityRange" class="fx-opacity-range" type="range" min="0" max="100" step="5" value="100" />
+                <span id="filterOpacityLabel" class="val-readout">100%</span>
+              </label>
+            </div>
+
+            <!-- Text Clip Quick Toolbar Inspector -->
+            <div id="textBarInspectorGroup" class="inspector-group hidden" title="Edit styling in the Text panel on the right • Drag text directly on preview">
+              <span id="textBarTemplatePill" class="track-pill txt-pill">Act</span>
+              <button id="textBarLayerBtn" type="button" class="btn btn-toggle btn-sm" title="Toggle layer order relative to Video FX">
+                <span class="material-symbols-rounded">layers</span>
+                <span id="textBarLayerLabel">Above FX</span>
+              </button>
+              <button id="textBarDuplicateBtn" type="button" class="btn btn-outlined btn-sm" title="Duplicate Text Clip">
+                <span class="material-symbols-rounded">content_copy</span>
+                <span>Duplicate</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="timeline-toolbar-right">
+          <div class="timeline-zoom-group">
+            <button id="zoomFitBtn" class="btn btn-outlined btn-sm" title="Fit entire project in timeline">
+              <span class="material-symbols-rounded">fit_screen</span>
+              <span>Fit</span>
+            </button>
+            <span class="material-symbols-rounded zoom-icon">zoom_out</span>
+            <input id="zoomSlider" type="range" min="0" max="100" value="35" class="zoom-slider" title="Playhead-centered zoom (Ctrl+Wheel)" />
+            <span class="material-symbols-rounded zoom-icon">zoom_in</span>
+            <span id="zoomScaleLabel" class="zoom-readout">4.0 px/f</span>
+          </div>
+
+          <div class="inspector-actions hidden" id="inspectorActions">
+            <button id="deleteClipBtn" class="btn btn-danger btn-sm" title="Delete Selected Clip (Delete / Backspace)">
+              <span class="material-symbols-rounded">delete</span>
+              <span>Delete</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="timeline-body">
+        <!-- Track Headers -->
+        <div class="track-headers">
+          <div class="ruler-corner">24fps</div>
+          <div class="track-header track-header-txt">
+            <button id="trackHeaderTxtBtn" type="button" class="track-btn badge-txt" title="Text &amp; Titles Track — Right-click lane to add a title">TXT</button>
+          </div>
+          <div class="track-header track-header-fx" aria-hidden="true"></div>
+          <div class="track-header track-header-v1">
+            <button id="trackBtnV1" type="button" class="track-btn badge-v1" title="Video Track (Magnetic Ripple)">VID</button>
+          </div>
+          <div class="track-header track-header-a0">
+            <button id="trackBtnA0" type="button" class="track-btn track-mute-btn badge-a0" data-track="track0" aria-pressed="false" title="A0 (Auto Video Audio) — Click for options">A0</button>
+          </div>
+          <div class="track-header track-header-a1">
+            <button id="trackBtnA1" type="button" class="track-btn track-mute-btn badge-a1" data-track="track2" aria-pressed="false" title="Audio 1 — Click to mute/unmute">A1</button>
+          </div>
+          <div class="track-header track-header-a2">
+            <button id="trackBtnA2" type="button" class="track-btn track-mute-btn badge-a2" data-track="track3" aria-pressed="false" title="Audio 2 — Click to mute/unmute">A2</button>
+          </div>
+          <div class="track-header track-header-a3">
+            <button id="trackBtnA3" type="button" class="track-btn track-mute-btn badge-a3" data-track="track4" aria-pressed="false" title="Audio 3 — Click to mute/unmute">A3</button>
+          </div>
+        </div>
+
+        <!-- Scrollable Timeline Canvas -->
+        <div id="timelineViewport" class="timeline-viewport">
+          <div id="timelineInner" class="timeline-inner">
+            <canvas id="timelineRuler" class="timeline-ruler" height="28"></canvas>
+
+            <div id="textLane" class="track-lane track-lane-txt" data-track="texts" title="Text &amp; Titles Track — Left-click to seek • Right-click to add a title">
+              <div class="lane-drop-hint lane-drop-hint-txt">Click Add Text or right-click here to add Titles &amp; Credits</div>
+            </div>
+            <div id="filterLane" class="track-lane track-lane-fx" data-track="filters" title="Video Filters Line — Left-click to move playhead • Right-click to add Fog, Sepia, or Black &amp; White">
+              <div class="fx-lane-rail"></div>
+            </div>
+            <div id="track1Lane" class="track-lane track-lane-v1" data-track="track1">
+              <div class="lane-drop-hint">Drop Video Clips Here (Sequential Magnetic Track)</div>
+            </div>
+            <div id="track0Lane" class="track-lane track-lane-a0" data-track="track0">
+              <div class="lane-drop-hint">Auto Video Audio (A0 — linked automatically from Video Track)</div>
+            </div>
+            <div id="track2Lane" class="track-lane track-lane-a1" data-track="track2">
+              <div class="lane-drop-hint">Drop Audio 1 Clips Here</div>
+            </div>
+            <div id="track3Lane" class="track-lane track-lane-a2" data-track="track3">
+              <div class="lane-drop-hint">Drop Audio 2 Clips Here</div>
+            </div>
+            <div id="track4Lane" class="track-lane track-lane-a3" data-track="track4">
+              <div class="lane-drop-hint">Drop Audio 3 Clips Here</div>
+            </div>
+
+            <div id="snapGuideLine" class="snap-guide hidden"></div>
+            <div id="playheadEl" class="playhead">
+              <div class="playhead-cap"></div>
+              <div class="playhead-stem"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal 1: Projects Hub & Switcher -->
+  <div id="projectsModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded">workspaces</span>
+          <h3>Projects Hub</h3>
+        </div>
+        <button id="closeProjectsModalBtn" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <form id="createProjectForm" class="create-project-form">
+          <div class="create-project-row">
+            <input
+              id="newProjectNameInput"
+              type="text"
+              placeholder="New project name (e.g., Tokyo Cyber Montage)..."
+              class="input-text"
+              required
+            />
+            <button type="submit" class="btn btn-primary">
+              <span class="material-symbols-rounded">add_circle</span>
+              <span>Create Project</span>
+            </button>
+          </div>
+          <div class="create-project-options-row">
+            <label class="field-group-inline">
+              <span>Project FPS:</span>
+              <select id="newProjectFpsSelect" class="select-sm">
+                <option value="24" selected>24 fps (Standard)</option>
+                <option value="48">48 fps (Auto-Interpolate on Add)</option>
+              </select>
+            </label>
+            <label class="field-group-inline">
+              <span>Engine:</span>
+              <select id="newProjectInterpEngineSelect" class="select-sm" disabled>
+                <option value="ffmpeg" selected>FFmpeg Native</option>
+                <option value="rife">RIFE AI (GPU)</option>
+              </select>
+            </label>
+            <span id="newProjectRifeHint" class="create-project-rife-hint"></span>
+          </div>
+        </form>
+        <div class="projects-zip-bar">
+          <button id="importProjectZipBtn" type="button" class="btn btn-tonal btn-sm" title="Import a shared gCut-W / gCut project archive (.zip)">
+            <span class="material-symbols-rounded">unarchive</span>
+            <span>Import Project (.zip)</span>
+          </button>
+          <input id="importProjectZipInput" type="file" accept=".zip,application/zip" class="hidden" />
+          <label id="projectFullExportLabel" class="projects-full-export-toggle" title="Export all files in the project folder (sources/ + cache/, including unused sources and 48p FFmpeg &amp; RIFE files), excluding exports/">
+            <input id="projectFullExportCheckbox" type="checkbox" />
+            <span>Full Export</span>
+          </label>
+          <span id="projectsZipHint" class="projects-zip-hint">Project ZIP bundles only in-use timeline assets &amp; edits (excludes rendered <code>exports/*.mp4</code>)</span>
+        </div>
+        <div id="projectZipStatus" class="png-status-bar hidden">
+          <div class="png-status-spinner"></div>
+          <span id="projectZipStatusText">Importing project archive...</span>
+        </div>
+        <div class="projects-storage-note">
+          <span class="material-symbols-rounded">hard_drive</span>
+          <span>Isolated workspaces stored in <code>%USERPROFILE%\Documents\MontageStudio\projects\</code> • Clones use NTFS hardlinks (zero extra disk space)</span>
+        </div>
+        <div id="projectsList" class="projects-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Windows Folder & Drive Browser (Add from Disk / Relocate Missing) -->
+  <div id="fsBrowserModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded">folder</span>
+          <h3 id="fsBrowserTitle">Add Media from Disk</h3>
+        </div>
+        <div class="fs-header-actions">
+          <div class="fs-sort-toggle" role="group" aria-label="Sort mode">
+            <span class="fs-sort-label">Sort:</span>
+            <button id="fsSortDateBtn" type="button" class="fs-sort-btn active" title="Sort all folders and files by Change Date (Newest First)">Change Date</button>
+            <button id="fsSortAlphaBtn" type="button" class="fs-sort-btn" title="Group folders first (A–Z), then files (A–Z)">Alphabetical</button>
+          </div>
+          <button id="closeFsBrowserBtn" class="icon-btn icon-btn-sm" title="Close">
+            <span class="material-symbols-rounded">close</span>
+          </button>
+        </div>
+      </div>
+      <div class="modal-body fs-browser-body">
+        <div id="fsShortcuts" class="fs-shortcuts"></div>
+        <div class="fs-path-bar">
+          <button id="fsUpBtn" class="icon-btn icon-btn-sm" title="Parent folder">
+            <span class="material-symbols-rounded">arrow_upward</span>
+          </button>
+          <span id="fsCurrentPath" class="fs-current-path">/Users/...</span>
+        </div>
+        <div id="fsEntriesList" class="fs-entries-list"></div>
+      </div>
+      <div class="modal-footer">
+        <span id="fsSelectionInfo" class="fs-selection-info">0 selected (max 10 clips)</span>
+        <div class="modal-footer-actions">
+          <button id="fsCancelBtn" class="btn btn-outlined">Cancel</button>
+          <button id="fsConfirmBtn" class="btn btn-primary" disabled>Link Selected</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Export MP4 Settings & Progress -->
+  <div id="exportModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded">movie</span>
+          <h3 id="exportModalTitle">Custom Export Settings</h3>
+        </div>
+        <button id="closeExportModalBtn" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="exportFormArea" class="export-form">
+          <label class="field-group">
+            <span>Output File Name</span>
+            <input id="exportFilenameInput" type="text" class="input-text" placeholder="my_montage_1080p_h264.mp4" />
+          </label>
+          <div class="field-row">
+            <label class="field-group">
+              <span>Resolution</span>
+              <select id="exportResolutionSelect" class="input-select">
+                <option value="1920x1080" selected>1920×1080 (1080p Full HD - Default)</option>
+                <option value="1280x720">1280×720 (720p HD)</option>
+                <option value="2560x1440">2560×1440 (2K QHD)</option>
+                <option value="3840x2160">3840×2160 (4K UHD)</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span>Audio Quality (AAC Bitrate)</span>
+              <select id="exportAudioBitrateSelect" class="input-select">
+                <option value="128k">128 kbps</option>
+                <option value="192k" selected>192 kbps (Default)</option>
+                <option value="256k">256 kbps</option>
+                <option value="320k">320 kbps</option>
+              </select>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field-group">
+              <span>Video Codec</span>
+              <select id="exportCodecSelect" class="input-select">
+                <option value="h264" selected>H.264 (MP4 - Standard)</option>
+                <option value="h265">H.265 / HEVC (MP4 - hvc1)</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span>Encoder Acceleration</span>
+              <select id="exportEncoderModeSelect" class="input-select">
+                <option value="hardware" selected>Hardware Accelerated (NVIDIA NVENC)</option>
+                <option value="software">Software (libx264 / libx265)</option>
+              </select>
+            </label>
+          </div>
+          <div id="exportInterpNote" class="interp-chip hidden">
+            <span class="material-symbols-rounded">speed</span>
+            <span id="exportInterpNoteText">48 fps reuses cached clips when engines match; uncached clips interpolate cleanly per clip.</span>
+          </div>
+          <button id="exportConvert48Btn" type="button" class="btn convert-48-btn is-ffmpeg export-convert-48-btn hidden">
+            <span class="material-symbols-rounded">auto_fix_high</span>
+            <span id="exportConvert48BtnLabel">Convert In-Use Videos to 48 fps</span>
+          </button>
+          <label class="field-group">
+            <span>Rate Control Mode</span>
+            <select id="exportRateControlSelect" class="input-select">
+              <option value="crf" selected>Quality Mode (CRF / NVENC CQ)</option>
+              <option value="bitrate">Target Bitrate Mode (Mbps)</option>
+              <option value="preset">Quick Preset (Super / High / Medium / Low)</option>
+            </select>
+          </label>
+          <div id="exportCrfRow" class="rate-control-subrow">
+            <div class="field-group">
+              <div class="cg-label-row">
+                <span>Quality Factor (CRF 14–32, lower = higher quality)</span>
+                <span id="exportCrfMappedHint" class="mapped-param-hint">CRF 18 • NVENC -cq 18</span>
+              </div>
+              <div class="range-num-combo">
+                <input id="exportCrfSlider" type="range" min="14" max="32" step="1" value="18" />
+                <input id="exportCrfInput" type="number" min="14" max="32" step="1" value="18" class="input-num-sm" />
+              </div>
+            </div>
+          </div>
+          <div id="exportBitrateRow" class="rate-control-subrow hidden">
+            <div class="field-group">
+              <div class="cg-label-row">
+                <span>Target Bitrate (2–80 Mbps)</span>
+                <span id="exportBitrateMappedHint" class="mapped-param-hint">-b:v 15M -maxrate 22.5M -bufsize 30M</span>
+              </div>
+              <div class="range-num-combo">
+                <input id="exportBitrateSlider" type="range" min="2" max="80" step="1" value="15" />
+                <input id="exportBitrateInput" type="number" min="2" max="80" step="1" value="15" class="input-num-sm" />
+                <span class="transition-ramp-unit">Mbps</span>
+              </div>
+            </div>
+          </div>
+          <div id="exportPresetRow" class="rate-control-subrow hidden">
+            <label class="field-group">
+              <span>Compression Quality Preset</span>
+              <select id="exportQualitySelect" class="input-select">
+                <option value="super" selected>Super (VT q:v 90 / CRF 11)</option>
+                <option value="high">High (VT q:v 85 / CRF 14)</option>
+                <option value="medium">Medium (VT q:v 75 / CRF 18)</option>
+                <option value="low">Low (VT q:v 65 / CRF 23)</option>
+              </select>
+            </label>
+          </div>
+          <div id="exportEncoderNote" class="encoder-chip">
+            <span class="material-symbols-rounded">memory</span>
+            <span id="exportEncoderText">Checking NVIDIA NVENC hardware support...</span>
+          </div>
+        </div>
+
+        <div id="exportProgressArea" class="export-progress hidden">
+          <div class="progress-header">
+            <span id="exportStatusText">Rendering with FFmpeg...</span>
+            <strong id="exportPercentText">0%</strong>
+          </div>
+          <div class="progress-track">
+            <div id="exportProgressBar" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div id="exportDoneActions" class="export-done-actions hidden">
+            <a id="exportDownloadLink" href="#" class="btn btn-primary" download>
+              <span class="material-symbols-rounded">download</span>
+              <span>Download</span>
+            </a>
+            <span id="exportSavedPathNote" class="export-saved-note"></span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelExportBtn" class="btn btn-outlined">Close</button>
+        <button id="abortExportBtn" type="button" class="btn btn-danger hidden">
+          <span class="material-symbols-rounded">cancel</span>
+          <span>Cancel</span>
+        </button>
+        <button id="startExportBtn" class="btn btn-primary">
+          <span class="material-symbols-rounded">rocket_launch</span>
+          <span>Start Export</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3b: Confirm Cancel Video Export -->
+  <div id="cancelExportConfirmModal" class="modal-backdrop modal-backdrop-top hidden" role="dialog" aria-modal="true" aria-labelledby="cancelExportConfirmTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-amber)">warning</span>
+          <h3 id="cancelExportConfirmTitle">Cancel Video Export?</h3>
+        </div>
+        <button id="closeCancelExportConfirmBtn" type="button" class="icon-btn icon-btn-sm" title="Keep Rendering">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="cancelExportConfirmMessage" class="drop-action-summary">
+          Are you sure you want to stop rendering? Any unfinished video file will be deleted.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button id="keepExportRunningBtn" type="button" class="btn btn-outlined">Continue Rendering</button>
+        <button id="confirmCancelExportBtn" type="button" class="btn btn-danger">
+          <span class="material-symbols-rounded">cancel</span>
+          <span>Yes, Cancel Export</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Drop Over Existing Track 1 Clip (Replace / Insert Before / Insert After) -->
+  <div id="dropActionModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dropActionTitle">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded">swap_horiz</span>
+          <h3 id="dropActionTitle">Drop Video on Timeline</h3>
+        </div>
+        <button id="closeDropActionBtn" type="button" class="icon-btn icon-btn-sm" title="Cancel">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="dropActionSummary" class="drop-action-summary"></p>
+        <div id="dropActionDurationWarn" class="drop-action-warn hidden">
+          <span class="material-symbols-rounded">warning</span>
+          <span id="dropActionDurationWarnText"></span>
+        </div>
+        <div id="dropActionTransitionNote" class="drop-action-note hidden">
+          <span class="material-symbols-rounded">transition_dissolve</span>
+          <span id="dropActionTransitionNoteText"></span>
+        </div>
+        <div class="drop-action-choices">
+          <button id="dropReplaceBtn" type="button" class="drop-choice-btn primary">
+            <span class="material-symbols-rounded">find_replace</span>
+            <span class="drop-choice-text">
+              <strong>Replace Existing Video</strong>
+              <small id="dropReplaceHint">Keeps existing trim settings and junction connectors.</small>
+            </span>
+          </button>
+          <button id="dropInsertBeforeBtn" type="button" class="drop-choice-btn">
+            <span class="material-symbols-rounded">arrow_back</span>
+            <span class="drop-choice-text">
+              <strong>Insert Before</strong>
+              <small>Places the new video immediately before the target clip.</small>
+            </span>
+          </button>
+          <button id="dropInsertAfterBtn" type="button" class="drop-choice-btn">
+            <span class="material-symbols-rounded">arrow_forward</span>
+            <span class="drop-choice-text">
+              <strong>Insert After</strong>
+              <small>Places the new video immediately after the target clip.</small>
+            </span>
+          </button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span></span>
+        <button id="dropCancelBtn" type="button" class="btn btn-outlined">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 5: 4K PNG -> 1920x1080 PNG Converter -->
+  <div id="pngConvertModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pngConvertTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded">photo_size_select_large</span>
+          <h3 id="pngConvertTitle">4K PNG → 1920×1080 PNG Converter</h3>
+        </div>
+        <button id="closePngConvertBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="png-drop-row">
+          <div id="pngDropZone" class="png-dropzone">
+            <span class="material-symbols-rounded drop-icon">drive_folder_upload</span>
+            <div class="drop-copy">
+              <strong>Drop 4K PNGs from Explorer or Click to Choose</strong>
+              <span>Single or batch up to 50 .png files • Crisp Lanczos downscale to 1920×1080 PNG</span>
+            </div>
+            <input
+              id="pngFileInput"
+              type="file"
+              multiple
+              accept=".png,image/png"
+              class="hidden"
+            />
+          </div>
+          <button id="pngBrowseDiskBtn" type="button" class="btn btn-tonal png-browse-btn" title="Pick PNGs directly from disk folders">
+            <span class="material-symbols-rounded">folder_open</span>
+            <span>Browse Mac Disk</span>
+          </button>
+        </div>
+
+        <div class="png-info-note">
+          <span class="material-symbols-rounded">info</span>
+          <span>Outputs exact <strong>1920×1080 PNG</strong> (16:9 downscales cleanly; non-16:9 images center-crop to fill without bars; alpha transparency preserved). Finder drops save to <code>~/Downloads</code> as <code>&lt;name&gt;_1080p.png</code>; disk picks save in the same folder as the source file.</span>
+        </div>
+
+        <div id="pngConvertStatus" class="png-status-bar hidden">
+          <div class="png-status-spinner"></div>
+          <span id="pngConvertStatusText">Converting PNG files...</span>
+        </div>
+
+        <div id="pngResultsList" class="png-results-list">
+          <div class="empty-hint">No PNGs converted yet. Drop PNG files above or click "Browse Mac Disk".</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="pngClearResultsBtn" type="button" class="btn btn-outlined btn-sm" disabled>Clear List</button>
+        <div class="modal-footer-actions">
+          <button id="pngCloseFooterBtn" type="button" class="btn btn-primary">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 6: gCrop (4K Aspect Ratio Studio) -->
+  <div id="gCropModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="gCropModalTitle">
+    <div class="modal-card modal-gcrop">
+      <div class="modal-header gcrop-modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded">crop</span>
+          <h3 id="gCropModalTitle">gCrop — 4K Aspect Ratio Studio</h3>
+        </div>
+        <div class="gcrop-modal-actions">
+          <a id="gCropOpenTabLink" href="/gcrop.html" target="_blank" rel="noopener" class="btn btn-outlined btn-xs" title="Open gCrop in a separate browser tab">
+            <span class="material-symbols-rounded" style="font-size:14px">open_in_new</span>
+            <span>New Tab</span>
+          </a>
+          <button id="closeGCropModalBtn" type="button" class="icon-btn icon-btn-sm" title="Close (Esc)">
+            <span class="material-symbols-rounded">close</span>
+          </button>
+        </div>
+      </div>
+      <div class="gcrop-frame-wrap">
+        <iframe id="gCropFrame" class="gcrop-iframe" title="gCrop — 4K Aspect Ratio Studio"></iframe>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 7: Export History -->
+  <div id="exportHistoryModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="exportHistoryTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded">history</span>
+          <h3 id="exportHistoryTitle">Export History</h3>
+        </div>
+        <div class="modal-footer-actions">
+          <button id="refreshExportHistoryBtn" type="button" class="icon-btn icon-btn-sm" title="Refresh list">
+            <span class="material-symbols-rounded">refresh</span>
+          </button>
+          <button id="closeExportHistoryBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+            <span class="material-symbols-rounded">close</span>
+          </button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="exportHistoryPathNote" class="projects-storage-note">
+          <span class="material-symbols-rounded">folder_open</span>
+          <span>Rendered MP4 deliverables saved in active project <code>exports/</code></span>
+        </div>
+        <div id="exportHistoryList" class="export-history-list">
+          <div class="empty-hint">No exported MP4 files found for this project yet.</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span></span>
+        <button id="exportHistoryFooterCloseBtn" type="button" class="btn btn-primary">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 8: Delete Video Track Clip With Linked Audio Confirmation -->
+  <div id="deleteVideoAudioModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteVideoAudioTitle">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-amber)">warning</span>
+          <h3 id="deleteVideoAudioTitle">Remove Attached Audio Tracks?</h3>
+        </div>
+        <button id="closeDeleteVideoAudioBtn" type="button" class="icon-btn icon-btn-sm" title="Cancel">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="deleteVideoAudioMessage" class="drop-action-summary">
+          Do you want to remove the audio tracks from the timeline?
+        </p>
+        <div id="deleteVideoAudioList" class="attached-audio-list"></div>
+        <div id="deleteVideoKeepBlockedWarn" class="drop-action-warn hidden">
+          <span class="material-symbols-rounded">block</span>
+          <span id="deleteVideoKeepBlockedText">No free audio line (A1–A3) available in this time range to move connected A0 audio. Clear an audio line first if you want to keep the audio.</span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelDeleteVideoAudioBtn" type="button" class="btn btn-outlined">Cancel</button>
+        <div class="modal-footer-actions">
+          <button id="deleteVideoOnlyBtn" type="button" class="btn btn-tonal">Delete Video Only</button>
+          <button id="deleteVideoWithAudioBtn" type="button" class="btn btn-danger">Delete Video &amp; Audio</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 9: Background Extract Audio to .m4a Confirmation -->
+  <div id="extractAudioModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="extractAudioTitle">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-blue)">audio_file</span>
+          <h3 id="extractAudioTitle">Extract Audio to .m4a</h3>
+        </div>
+        <button id="closeExtractAudioBtn" type="button" class="icon-btn icon-btn-sm" title="Cancel">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="extractAudioSummary" class="drop-action-summary"></p>
+        <div class="png-info-note">
+          <span class="material-symbols-rounded">bolt</span>
+          <span>Extracts audio in the background into project <code>sources/</code> with fast-seek optimization (eliminates mid-clip seeking lag), adds it to Sources, and places it automatically on the audio track.</span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelExtractAudioBtn" type="button" class="btn btn-outlined">Cancel</button>
+        <button id="confirmExtractAudioBtn" type="button" class="btn btn-primary">
+          <span class="material-symbols-rounded">audiotrack</span>
+          <span>Extract &amp; Add</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Track 1 Junction Transition Popover -->
+  <div id="transitionPopover" class="transition-popover hidden" role="dialog" aria-label="Junction Transition">
+    <div class="transition-popover-header">
+      <div class="transition-popover-title">
+        <span class="material-symbols-rounded">transition_dissolve</span>
+        <strong>Junction Transition</strong>
+      </div>
+      <button id="closeTransitionPopoverBtn" class="icon-btn icon-btn-sm" title="Close">
+        <span class="material-symbols-rounded">close</span>
+      </button>
+    </div>
+    <div id="transitionPopoverMeta" class="transition-popover-meta"></div>
+    <div class="transition-options">
+      <button type="button" class="transition-opt-btn" data-transition-type="none">
+        <span class="material-symbols-rounded">content_cut</span>
+        <span class="transition-opt-text">
+          <strong>None</strong>
+          <small>Hard cut (0f overlap)</small>
+        </span>
+      </button>
+      <button type="button" id="transOptTransformBtn" class="transition-opt-btn" data-transition-type="transform">
+        <span class="material-symbols-rounded">blur_on</span>
+        <span class="transition-opt-text">
+          <strong>Transform (1f 50/50 Mix)</strong>
+          <small id="transOptTransformHint">Blends last &amp; first frame (-1f duration)</small>
+        </span>
+      </button>
+      <button type="button" id="transOptDissolveBtn" class="transition-opt-btn" data-transition-type="dissolve">
+        <span class="material-symbols-rounded">transition_dissolve</span>
+        <span class="transition-opt-text">
+          <strong>Cross Dissolve</strong>
+          <small class="transition-opt-hint">Smooth crossfade</small>
+        </span>
+      </button>
+      <button type="button" id="transOptFadeBlackBtn" class="transition-opt-btn" data-transition-type="fade_black">
+        <span class="material-symbols-rounded">contrast</span>
+        <span class="transition-opt-text">
+          <strong>Fade Black (#000000)</strong>
+          <small id="transOptFadeBlackHint">Symmetrical ramp + 1f black (+1f duration)</small>
+        </span>
+      </button>
+      <button type="button" id="transOptFadeWhiteBtn" class="transition-opt-btn" data-transition-type="fade_white">
+        <span class="material-symbols-rounded">brightness_high</span>
+        <span class="transition-opt-text">
+          <strong>Fade White (#FFFFFF)</strong>
+          <small id="transOptFadeWhiteHint">Symmetrical ramp + 1f white (+1f duration)</small>
+        </span>
+      </button>
+      <div class="transition-section-label">AI Seamless Bridge (Insert Extra Frames)</div>
+      <button type="button" id="transOptAiMorphBtn" class="transition-opt-btn" data-transition-type="ai_morph">
+        <span class="material-symbols-rounded">auto_awesome</span>
+        <span class="transition-opt-text">
+          <strong>AI Morph Bridge</strong>
+          <small id="transOptAiMorphHint">Generates +8 smooth frames between clips</small>
+        </span>
+      </button>
+      <div class="transition-section-label">Zoom Cut (Popular Video Editors)</div>
+      <div class="transition-grid-2">
+        <button type="button" class="transition-opt-btn" data-transition-type="zoom_in">
+          <span class="material-symbols-rounded">zoom_in</span>
+          <span class="transition-opt-text">
+            <strong>Pull In</strong>
+            <small class="transition-opt-hint">Zoom push</small>
+          </span>
+        </button>
+        <button type="button" class="transition-opt-btn" data-transition-type="zoom_out">
+          <span class="material-symbols-rounded">zoom_out</span>
+          <span class="transition-opt-text">
+            <strong>Pull Out</strong>
+            <small class="transition-opt-hint">Zoom pull</small>
+          </span>
+        </button>
+      </div>
+      <div class="transition-section-label">Whip Pan (Motion Blur)</div>
+      <div class="transition-grid-2">
+        <button type="button" class="transition-opt-btn" data-transition-type="whip_left">
+          <span class="material-symbols-rounded">keyboard_double_arrow_left</span>
+          <span class="transition-opt-text">
+            <strong>Whip Left</strong>
+            <small class="transition-opt-hint">Blurred left</small>
+          </span>
+        </button>
+        <button type="button" class="transition-opt-btn" data-transition-type="whip_right">
+          <span class="material-symbols-rounded">keyboard_double_arrow_right</span>
+          <span class="transition-opt-text">
+            <strong>Whip Right</strong>
+            <small class="transition-opt-hint">Blurred right</small>
+          </span>
+        </button>
+        <button type="button" class="transition-opt-btn" data-transition-type="whip_up">
+          <span class="material-symbols-rounded">keyboard_double_arrow_up</span>
+          <span class="transition-opt-text">
+            <strong>Whip Up</strong>
+            <small class="transition-opt-hint">Blurred up</small>
+          </span>
+        </button>
+        <button type="button" class="transition-opt-btn" data-transition-type="whip_down">
+          <span class="material-symbols-rounded">keyboard_double_arrow_down</span>
+          <span class="transition-opt-text">
+            <strong>Whip Down</strong>
+            <small class="transition-opt-hint">Blurred down</small>
+          </span>
+        </button>
+      </div>
+      <div class="transition-section-label">Glitch &amp; Shapes (xfade)</div>
+      <div class="transition-grid-2">
+        <button type="button" class="transition-opt-btn" data-transition-type="glitch">
+          <span class="material-symbols-rounded">bolt</span>
+          <span class="transition-opt-text">
+            <strong>Glitch / RGB</strong>
+            <small class="transition-opt-hint">Slice + RGB split</small>
+          </span>
+        </button>
+        <button type="button" class="transition-opt-btn" data-transition-type="circle_open">
+          <span class="material-symbols-rounded">radio_button_unchecked</span>
+          <span class="transition-opt-text">
+            <strong>Circle Open</strong>
+            <small class="transition-opt-hint">Iris expand</small>
+          </span>
+        </button>
+        <button type="button" class="transition-opt-btn" data-transition-type="circle_close">
+          <span class="material-symbols-rounded">adjust</span>
+          <span class="transition-opt-text">
+            <strong>Circle Close</strong>
+            <small class="transition-opt-hint">Iris collapse</small>
+          </span>
+        </button>
+        <button type="button" class="transition-opt-btn" data-transition-type="radial">
+          <span class="material-symbols-rounded">donut_large</span>
+          <span class="transition-opt-text">
+            <strong>Radial</strong>
+            <small class="transition-opt-hint">Clock wipe</small>
+          </span>
+        </button>
+        <button type="button" class="transition-opt-btn" data-transition-type="pixelize">
+          <span class="material-symbols-rounded">grid_on</span>
+          <span class="transition-opt-text">
+            <strong>Pixelize</strong>
+            <small class="transition-opt-hint">Mosaic fade</small>
+          </span>
+        </button>
+        <button type="button" class="transition-opt-btn" data-transition-type="squeeze">
+          <span class="material-symbols-rounded">compress</span>
+          <span class="transition-opt-text">
+            <strong>Squeeze</strong>
+            <small class="transition-opt-hint">Horizontal crush</small>
+          </span>
+        </button>
+      </div>
+      <div class="transition-section-label">Slide (Simultaneous Push)</div>
+      <div class="transition-grid-2">
+        <button type="button" id="transOptSlideLeftBtn" class="transition-opt-btn" data-transition-type="slide_left">
+          <span class="material-symbols-rounded">arrow_back</span>
+          <span class="transition-opt-text">
+            <strong>Slide Left</strong>
+            <small id="transOptSlideLeftHint">Push left</small>
+          </span>
+        </button>
+        <button type="button" id="transOptSlideRightBtn" class="transition-opt-btn" data-transition-type="slide_right">
+          <span class="material-symbols-rounded">arrow_forward</span>
+          <span class="transition-opt-text">
+            <strong>Slide Right</strong>
+            <small id="transOptSlideRightHint">Push right</small>
+          </span>
+        </button>
+        <button type="button" id="transOptSlideUpBtn" class="transition-opt-btn" data-transition-type="slide_up">
+          <span class="material-symbols-rounded">arrow_upward</span>
+          <span class="transition-opt-text">
+            <strong>Slide Up</strong>
+            <small id="transOptSlideUpHint">Push up</small>
+          </span>
+        </button>
+        <button type="button" id="transOptSlideDownBtn" class="transition-opt-btn" data-transition-type="slide_down">
+          <span class="material-symbols-rounded">arrow_downward</span>
+          <span class="transition-opt-text">
+            <strong>Slide Down</strong>
+            <small id="transOptSlideDownHint">Push down</small>
+          </span>
+        </button>
+      </div>
+      <div class="transition-section-label">Speed Burst (4x Motion Blur)</div>
+      <div class="transition-grid-2">
+        <button type="button" id="transOptFastForwardBtn" class="transition-opt-btn" data-transition-type="fast_forward">
+          <span class="material-symbols-rounded">fast_forward</span>
+          <span class="transition-opt-text">
+            <strong>Fast Forward</strong>
+            <small id="transOptFastForwardHint">4x tail + head</small>
+          </span>
+        </button>
+        <button type="button" id="transOptFastBackwardBtn" class="transition-opt-btn" data-transition-type="fast_backward">
+          <span class="material-symbols-rounded">fast_rewind</span>
+          <span class="transition-opt-text">
+            <strong>Fast Backward</strong>
+            <small id="transOptFastBackwardHint">4x rewind burst</small>
+          </span>
+        </button>
+      </div>
+    </div>
+    <div id="transitionRampRow" class="transition-ramp-row hidden">
+      <div class="transition-ramp-label">
+        <span id="transitionRampLabelText">Ramp (each side)</span>
+        <small id="transitionRampMaxHint">Max: 1f</small>
+      </div>
+      <div class="transition-ramp-controls">
+        <button type="button" id="transitionRampMinusBtn" class="btn btn-outlined btn-sm" title="-1 frame">−</button>
+        <input id="transitionRampInput" type="number" min="1" step="1" value="4" class="input-num-sm" />
+        <button type="button" id="transitionRampPlusBtn" class="btn btn-outlined btn-sm" title="+1 frame">+</button>
+        <span class="transition-ramp-unit">f</span>
+      </div>
+    </div>
+    <div id="transitionAiMorphRow" class="transition-ai-morph-row hidden">
+      <div class="ai-morph-presets" role="group" aria-label="AI Morph frame presets">
+        <button type="button" class="ai-morph-preset-btn" data-morph-frames="4">4f</button>
+        <button type="button" class="ai-morph-preset-btn" data-morph-frames="8">8f</button>
+        <button type="button" class="ai-morph-preset-btn" data-morph-frames="12">12f</button>
+        <button type="button" class="ai-morph-preset-btn" data-morph-frames="16">16f</button>
+      </div>
+      <div class="ai-morph-controls">
+        <select id="transitionAiMorphEngineSelect" class="input-select-sm" title="AI Morph Engine">
+          <option value="auto">Auto (RIFE → FFmpeg)</option>
+          <option value="rife">RIFE AI (GPU)</option>
+          <option value="ffmpeg">FFmpeg Optical Flow</option>
+        </select>
+        <button type="button" id="transitionAiMorphRegenBtn" class="btn btn-outlined btn-sm" title="Regenerate AI Morph frames">
+          <span class="material-symbols-rounded">autorenew</span>
+          <span>Regenerate</span>
+        </button>
+      </div>
+      <div class="ai-morph-enhance-row">
+        <select id="transitionAiMorphUpscaleSelect" class="input-select-sm" title="Upscale / Sharpen AI Morph frames">
+          <option value="none">Original (No Upscale)</option>
+          <option value="restore_1x">Restore Sharpness (1×)</option>
+          <option value="upscale_2x">Upscale 2× (up to 4K)</option>
+        </select>
+        <button type="button" id="transitionAiMorphPromoteBtn" class="btn btn-primary btn-sm" title="Convert virtual frames into a separate video clip for Color &amp; Brightness editing">
+          <span class="material-symbols-rounded">movie_edit</span>
+          <span>Make Separate Segment</span>
+        </button>
+      </div>
+      <span id="transitionAiMorphStatus" class="ai-morph-status"></span>
+    </div>
+  </div>
+
+  <!-- Video Filters (FX) Add Menu Popover -->
+  <div id="fxMenuPopover" class="fx-menu-popover hidden" role="menu" aria-label="Add Video Filter">
+    <div class="fx-menu-header">Add Video Filter (+1.0s)</div>
+    <div class="fx-menu-section">Atmosphere &amp; Color</div>
+    <div class="fx-menu-grid">
+      <button id="fxAddFogBtn" type="button" class="context-menu-btn" role="menuitem" data-filter-type="fog">
+        <span class="fx-swatch fx-fog"></span>
+        <span>Fog</span>
+      </button>
+      <button id="fxAddSepiaBtn" type="button" class="context-menu-btn" role="menuitem" data-filter-type="sepia">
+        <span class="fx-swatch fx-sepia"></span>
+        <span>Sepia</span>
+      </button>
+      <button id="fxAddBwBtn" type="button" class="context-menu-btn" role="menuitem" data-filter-type="bw">
+        <span class="fx-swatch fx-bw"></span>
+        <span>B&amp;W</span>
+      </button>
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="vignette">
+        <span class="fx-swatch fx-vignette"></span>
+        <span>Vignette</span>
+      </button>
+    </div>
+    <div class="fx-menu-section">Motion &amp; Flash</div>
+    <div class="fx-menu-grid">
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="shake">
+        <span class="fx-swatch fx-shake"></span>
+        <span>Shake</span>
+      </button>
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="strobe">
+        <span class="fx-swatch fx-strobe"></span>
+        <span>Strobe</span>
+      </button>
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="blur">
+        <span class="fx-swatch fx-blur"></span>
+        <span>Lens Blur</span>
+      </button>
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="blur_io">
+        <span class="fx-swatch fx-blur_io"></span>
+        <span>Blur In-Out</span>
+      </button>
+    </div>
+    <div class="fx-menu-section">Glow &amp; Optical</div>
+    <div class="fx-menu-grid">
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="halo">
+        <span class="fx-swatch fx-halo"></span>
+        <span>Halo Glow</span>
+      </button>
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="chromatic">
+        <span class="fx-swatch fx-chromatic"></span>
+        <span>RGB Split</span>
+      </button>
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="light_leak">
+        <span class="fx-swatch fx-light_leak"></span>
+        <span>Light Leak</span>
+      </button>
+    </div>
+    <div class="fx-menu-section">Retro &amp; Film</div>
+    <div class="fx-menu-grid">
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="vhs">
+        <span class="fx-swatch fx-vhs"></span>
+        <span>Retro VHS</span>
+      </button>
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="retro_dv">
+        <span class="fx-swatch fx-retro_dv"></span>
+        <span>Retro DV</span>
+      </button>
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="film_grain">
+        <span class="fx-swatch fx-film_grain"></span>
+        <span>Film Grain</span>
+      </button>
+      <button type="button" class="context-menu-btn" role="menuitem" data-filter-type="film_dust">
+        <span class="fx-swatch fx-film_dust"></span>
+        <span>Film Dust</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Video Filter (FX) Segment Right-Click Context Menu -->
+  <div id="fxClipContextMenu" class="clip-context-menu hidden" role="menu" aria-label="Video Filter Options">
+    <div id="fxCtxHeader" class="fx-menu-header">Video Filter</div>
+    <button id="fxCtxDeleteBtn" type="button" class="context-menu-btn context-menu-btn-danger" role="menuitem">
+      <span class="material-symbols-rounded">delete</span>
+      <span>Delete FX</span>
+    </button>
+  </div>
+
+  <!-- Modal 9B: Add Project to Marked (3-Circle) Target Project -->
+  <div id="mergeProjectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mergeProjectModalTitle">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-blue)">playlist_add</span>
+          <h3 id="mergeProjectModalTitle">Add to Project</h3>
+        </div>
+        <button id="closeMergeProjectModalBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="mergeProjectSourceSummary" class="drop-action-summary"></p>
+        <div id="mergeTargetList" class="merge-target-list"></div>
+      </div>
+      <div class="modal-footer">
+        <span>Only projects marked with the 3-circle icon appear below</span>
+        <button id="cancelMergeProjectBtn" type="button" class="btn btn-outlined">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- A0 Button Options Popover -->
+  <div id="a0MenuPopover" class="a0-menu-popover hidden" role="menu" aria-label="A0 Audio Track Options">
+    <button id="a0MenuMuteBtn" type="button" class="context-menu-btn" role="menuitem">
+      <span class="material-symbols-rounded">volume_off</span>
+      <span id="a0MenuMuteLabel">Mute A0 Track</span>
+    </button>
+    <button id="a0MenuRecreateBtn" type="button" class="context-menu-btn" role="menuitem">
+      <span class="material-symbols-rounded">autorenew</span>
+      <span>Re-create &amp; Re-add All Video Audio</span>
+    </button>
+  </div>
+
+  <!-- Video Clip Right-Click Context Menu -->
+  <div id="videoClipContextMenu" class="clip-context-menu hidden" role="menu" aria-label="Video Clip Options">
+    <div id="videoCtxHeader" class="fx-menu-header">Video Clip</div>
+    <button id="ctxDuplicateVideoBtn" type="button" class="context-menu-btn" role="menuitem">
+      <span class="material-symbols-rounded">content_copy</span>
+      <span id="ctxDuplicateVideoLabel">Duplicate Video</span>
+    </button>
+    <button id="ctxLockGroupBtn" type="button" class="context-menu-btn hidden" role="menuitem">
+      <span class="material-symbols-rounded">lock</span>
+      <span id="ctxLockGroupLabel">Lock Selected Clips</span>
+    </button>
+    <button id="ctxUnlockGroupBtn" type="button" class="context-menu-btn hidden" role="menuitem">
+      <span class="material-symbols-rounded">lock_open</span>
+      <span id="ctxUnlockGroupLabel">Unlock Group</span>
+    </button>
+    <div class="context-menu-divider"></div>
+    <button id="ctxForce48RifeBtn" type="button" class="context-menu-btn context-menu-btn-rife" role="menuitem">
+      <span class="material-symbols-rounded">auto_awesome</span>
+      <span id="ctxForce48RifeLabel">Force 48p RIFE</span>
+    </button>
+    <button id="ctxForce48FfmpegBtn" type="button" class="context-menu-btn context-menu-btn-ffmpeg" role="menuitem">
+      <span class="material-symbols-rounded">speed</span>
+      <span id="ctxForce48FfmpegLabel">Force 48p FFmpeg</span>
+    </button>
+    <button id="ctxKeep24Btn" type="button" class="context-menu-btn context-menu-btn-keep24" role="menuitem" title="Keep original 24 fps frames — duplicates each frame (1 1 2 2 3 3…) in 48 fps export to avoid interpolation defects">
+      <span class="material-symbols-rounded">filter_none</span>
+      <span id="ctxKeep24Label">Keep 24p</span>
+    </button>
+    <button id="ctxReset48DefaultBtn" type="button" class="context-menu-btn hidden" role="menuitem">
+      <span class="material-symbols-rounded">restart_alt</span>
+      <span id="ctxReset48DefaultLabel">Use Project Default FPS</span>
+    </button>
+    <div class="context-menu-divider"></div>
+    <button id="ctxAddLinkA0Btn" type="button" class="context-menu-btn" role="menuitem">
+      <span class="material-symbols-rounded">audiotrack</span>
+      <span>Add &amp; Link A0 Audio</span>
+    </button>
+    <button id="ctxToggleA0MuteBtn" type="button" class="context-menu-btn" role="menuitem">
+      <span class="material-symbols-rounded">volume_off</span>
+      <span id="ctxToggleA0MuteLabel">Mute Linked A0 Audio</span>
+    </button>
+  </div>
+
+  <!-- Audio Clip Right-Click Context Menu -->
+  <div id="audioClipContextMenu" class="clip-context-menu hidden" role="menu" aria-label="Audio Clip Options">
+    <div id="audioCtxHeader" class="fx-menu-header">Audio Clip</div>
+    <button id="ctxDuplicateAudioBtn" type="button" class="context-menu-btn" role="menuitem">
+      <span class="material-symbols-rounded">content_copy</span>
+      <span id="ctxDuplicateAudioLabel">Duplicate Audio</span>
+    </button>
+    <button id="ctxLockAudioGroupBtn" type="button" class="context-menu-btn hidden" role="menuitem">
+      <span class="material-symbols-rounded">lock</span>
+      <span id="ctxLockAudioGroupLabel">Lock Audio Together</span>
+    </button>
+    <button id="ctxUnlockAudioGroupBtn" type="button" class="context-menu-btn hidden" role="menuitem">
+      <span class="material-symbols-rounded">lock_open</span>
+      <span id="ctxUnlockAudioGroupLabel">Unlock Audio Group</span>
+    </button>
+    <div id="ctxAudioManualDivider" class="context-menu-divider"></div>
+    <button id="ctxDetectBeats1Btn" type="button" class="context-menu-btn" role="menuitem">
+      <span class="material-symbols-rounded">music_note</span>
+      <span id="ctxDetectBeats1Label">Detect Beats (Main)</span>
+    </button>
+    <button id="ctxDetectBeats2Btn" type="button" class="context-menu-btn" role="menuitem">
+      <span class="material-symbols-rounded">graphic_eq</span>
+      <span id="ctxDetectBeats2Label">Detect Beats (Detailed)</span>
+    </button>
+    <button id="ctxClearBeatsBtn" type="button" class="context-menu-btn hidden" role="menuitem">
+      <span class="material-symbols-rounded">layers_clear</span>
+      <span id="ctxClearBeatsLabel">Clear Beat Dots</span>
+    </button>
+    <div id="ctxAudioBeatsDivider" class="context-menu-divider"></div>
+    <button id="ctxToggleAudioMuteBtn" type="button" class="context-menu-btn" role="menuitem">
+      <span class="material-symbols-rounded">volume_off</span>
+      <span id="ctxToggleAudioMuteLabel">Mute Audio</span>
+    </button>
+    <button id="ctxDeleteAudioBtn" type="button" class="context-menu-btn context-menu-btn-danger" role="menuitem">
+      <span class="material-symbols-rounded">delete</span>
+      <span id="ctxDeleteAudioLabel">Delete Audio</span>
+    </button>
+  </div>
+
+  <!-- Modal 10: Version History & Changelog -->
+  <div id="changelogModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="changelogModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-blue)">history_edu</span>
+          <h3 id="changelogModalTitle">gCut-W Changelog</h3>
+          <span id="changelogCurrentPill" class="version-pill">v1.4.1</span>
+        </div>
+        <button id="closeChangelogModalBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="changelogUpdateNotice" class="changelog-update-banner hidden">
+          <div class="changelog-update-left">
+            <span class="material-symbols-rounded">system_update_alt</span>
+            <span id="changelogUpdateNoticeText">A newer version is available on GitHub.</span>
+          </div>
+          <button id="changelogUpdateNowBtn" type="button" class="btn btn-primary btn-sm">Update Now</button>
+        </div>
+        <div class="projects-storage-note">
+          <span class="material-symbols-rounded">label</span>
+          <span>Versioning scheme: <code>+0.0.1</code> tiny fix • <code>+0.1.0</code> minor feature update • <code>+1.0.0</code> major milestone</span>
+        </div>
+        <div id="changelogList" class="changelog-list"></div>
+      </div>
+      <div class="modal-footer">
+        <span></span>
+        <button id="changelogFooterCloseBtn" type="button" class="btn btn-primary">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 11: Project 48 fps & Interpolation Settings -->
+  <div id="projectSettingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="projectSettingsTitle">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-blue)">speed</span>
+          <h3 id="projectSettingsTitle">Project Frame Rate &amp; Interpolation</h3>
+        </div>
+        <button id="closeProjectSettingsModalBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="field-row">
+          <label class="field-group">
+            <span>Project Target Frame Rate</span>
+            <select id="projectSettingsFpsSelect" class="input-select">
+              <option value="24">24 fps (no interpolation)</option>
+              <option value="48">48 fps (interpolate on add)</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Interpolation Engine</span>
+            <select id="projectSettingsEngineSelect" class="input-select">
+              <option value="ffmpeg">FFmpeg native (CPU)</option>
+              <option value="rife">RIFE AI (GPU)</option>
+            </select>
+          </label>
+        </div>
+        <div id="projectSettingsRifeStatus" class="interp-chip">
+          <span class="material-symbols-rounded">memory</span>
+          <span id="projectSettingsRifeText">Checking RIFE AI availability...</span>
+        </div>
+        <div id="projectSettingsConvertBox" class="project-settings-convert-box">
+          <div class="project-settings-convert-info">
+            <strong>Batch Convert In-Use Timeline Videos to 48 fps</strong>
+            <span id="projectSettingsInUseSummary">0 in-use video clips on Video Track (VID).</span>
+          </div>
+          <button id="convertProject48Btn" type="button" class="btn convert-48-btn is-ffmpeg">
+            <span class="material-symbols-rounded">auto_fix_high</span>
+            <span>Convert In-Use Videos to 48 fps</span>
+          </button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="projectSettingsCancelBtn" type="button" class="btn btn-outlined">Cancel</button>
+        <button id="projectSettingsSaveBtn" type="button" class="btn btn-primary">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 12: Mastering Tools Setup & Zero-Console Registration -->
+  <div id="toolsSetupModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="toolsSetupTitle">
+    <div class="modal-card modal-xl">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-blue)">build</span>
+          <h3 id="toolsSetupTitle">Mastering Tools Setup</h3>
+          <span id="toolsHwBadge" class="tools-hw-badge">Detecting hardware...</span>
+        </div>
+        <button id="closeToolsSetupBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body tools-modal-body">
+        <div class="tools-hw-banner">
+          <div class="tools-hw-banner-main">
+            <span class="material-symbols-rounded">memory</span>
+            <div>
+              <strong id="toolsHwNote">Detecting Windows x64 &amp; NVIDIA GPU hardware...</strong>
+              <div class="tools-local-dir">Local registry folder: <code id="toolsLocalDirLabel">./local_tools</code></div>
+            </div>
+          </div>
+          <button id="reverifyAllToolsBtn" type="button" class="btn btn-tonal btn-sm">
+            <span class="material-symbols-rounded">verified</span>
+            <span>Re-verify All Tools</span>
+          </button>
+        </div>
+
+        <div id="toolsSlotsList" class="tools-slots-grid"></div>
+
+        <!-- Auto-Download PowerShell Script Generator (Static / Winget + Python 3.11 venv) -->
+        <section id="toolsAutoScriptPanel" class="tools-terminal-box">
+          <div class="tools-terminal-header">
+            <div class="tools-terminal-title">
+              <span class="material-symbols-rounded">code</span>
+              <span>Auto-Download PowerShell Script Generator (Static / Winget + Python 3.11 venv)</span>
+            </div>
+            <span id="toolsAutoScriptArchNote" class="tools-script-arch-note">Detecting Windows x64 &amp; NVIDIA GPU...</span>
+          </div>
+          <div class="tools-script-controls">
+            <label class="field-group field-inline">
+              <span>Install Source</span>
+              <select id="toolsScriptModeSelect" class="select-sm">
+                <option value="static" selected>Direct Static Downloads + Python 3.11 venv (Recommended)</option>
+                <option value="winget">Winget (FFmpeg/Python) + Python 3.11 venv</option>
+              </select>
+            </label>
+            <div class="tools-script-checks">
+              <label class="tools-script-check">
+                <input id="toolsScriptChkFfmpeg" type="checkbox" checked />
+                <span>FFmpeg + FFprobe</span>
+              </label>
+              <label class="tools-script-check">
+                <input id="toolsScriptChkDemucs" type="checkbox" checked />
+                <span>Demucs Stems (CUDA/CPU)</span>
+              </label>
+              <label class="tools-script-check">
+                <input id="toolsScriptChkMatchering" type="checkbox" checked />
+                <span>Matchering CLI</span>
+              </label>
+              <label class="tools-script-check">
+                <input id="toolsScriptChkRife" type="checkbox" />
+                <span>RIFE AI + Real-ESRGAN (Vulkan)</span>
+              </label>
+              <label class="tools-script-check">
+                <input id="toolsScriptChkPlugins" type="checkbox" />
+                <span>VST3 Plugins Folder</span>
+              </label>
+            </div>
+          </div>
+          <pre id="toolsAutoScriptPre" class="tools-terminal-pre"># Select tools above to generate a PowerShell install script for Windows x64.</pre>
+          <div class="tools-terminal-actions">
+            <button id="copyAutoScriptBtn" type="button" class="btn btn-tonal btn-sm">
+              <span class="material-symbols-rounded">content_copy</span>
+              <span>Copy PowerShell Script</span>
+            </button>
+            <button id="downloadAutoScriptBtn" type="button" class="btn btn-outlined btn-sm">
+              <span class="material-symbols-rounded">download</span>
+              <span>Download .ps1 Script</span>
+            </button>
+            <button id="reverifyAfterAutoScriptBtn" type="button" class="btn btn-primary btn-sm">
+              <span class="material-symbols-rounded">refresh</span>
+              <span>Re-verify All Tools</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Dynamic Terminal Command Generator Fallback -->
+        <section id="toolsFallbackPanel" class="tools-terminal-box">
+          <div class="tools-terminal-header">
+            <div class="tools-terminal-title">
+              <span class="material-symbols-rounded">terminal</span>
+              <span>Manual Terminal Command Generator (Fallback)</span>
+            </div>
+            <span id="toolsFallbackReason" class="tools-fallback-reason">Pick any downloaded file to generate a manual PowerShell install command.</span>
+          </div>
+          <div class="tools-fallback-controls">
+            <label class="field-group field-inline">
+              <span>Tool Slot</span>
+              <select id="toolsFallbackSlotSelect" class="select-sm">
+                <option value="ffmpeg">FFmpeg</option>
+                <option value="ffprobe">FFprobe</option>
+                <option value="demucs">Demucs / Stem Separator</option>
+                <option value="matchering">Matchering</option>
+                <option value="vst3_dir">VST3 Plugins Folder</option>
+              </select>
+            </label>
+            <label class="btn btn-outlined btn-sm tools-pick-label">
+              <span class="material-symbols-rounded">attach_file</span>
+              <span id="toolsFallbackFileName">Select downloaded archive/binary...</span>
+              <input id="toolsFallbackFileInput" type="file" hidden />
+            </label>
+          </div>
+          <pre id="toolsFallbackCmd" class="tools-terminal-pre"># Select a file or drop an archive above to generate its exact PowerShell install command.</pre>
+          <div class="tools-terminal-actions">
+            <button id="copyFallbackCmdBtn" type="button" class="btn btn-tonal btn-sm">
+              <span class="material-symbols-rounded">content_copy</span>
+              <span>Copy Command</span>
+            </button>
+            <button id="reverifyFallbackBtn" type="button" class="btn btn-primary btn-sm">
+              <span class="material-symbols-rounded">refresh</span>
+              <span>Re-verify Tool</span>
+            </button>
+          </div>
+        </section>
+      </div>
+      <div class="modal-footer">
+        <button id="toolsSetupDoneBtn" type="button" class="btn btn-primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 13: Local Song & Clip Audio Mastering Studio -->
+  <div id="masterAudioModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="masterAudioTitle">
+    <div class="modal-card modal-xl">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-green)">graphic_eq</span>
+          <h3 id="masterAudioTitle">Master Audio Studio</h3>
+          <span id="masterHwBanner" class="tools-hw-badge">Hardware-aware pipeline ready</span>
+        </div>
+        <button id="closeMasterAudioModalBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body master-studio-body">
+        <div class="master-studio-grid">
+          <!-- Left Column: Input, Presets, Stems & DSP Controls -->
+          <div class="master-controls-col">
+            <section class="master-rack-section">
+              <div class="master-section-title">1. Input Song or Video Clip Audio</div>
+              <label class="field-group">
+                <span>Project Source (Audio or Video Clip)</span>
+                <select id="masterSourceSelect" class="input-select"></select>
+              </label>
+              <div id="masterDropZone" class="master-dropzone" tabindex="0">
+                <span class="material-symbols-rounded">library_music</span>
+                <div>
+                  <strong id="masterDropFilename">Drop .m4a, .mp3, or .wav song here</strong>
+                  <div class="master-drop-sub">or click to browse from computer</div>
+                </div>
+                <input id="masterFileInput" type="file" accept=".m4a,.mp3,.wav,.mp4,.mov,.mkv,.aac,.flac,.ogg" hidden />
+              </div>
+            </section>
+
+            <section class="master-rack-section">
+              <div class="master-section-row">
+                <div class="master-section-title">2. Preset &amp; Loudness Target</div>
+                <select id="masterPresetSelect" class="select-sm">
+                  <option value="streaming">Streaming Modern (-14 LUFS)</option>
+                  <option value="broadcast">Broadcast / Cinema (-16 LUFS)</option>
+                  <option value="acoustic">Dynamic Acoustic (-18 LUFS)</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </div>
+              <div class="master-slider-row">
+                <span>Target Loudness</span>
+                <input id="masterTargetLufsRange" type="range" min="-24" max="-8" step="0.5" value="-14" />
+                <span id="masterTargetLufsVal" class="val-readout">-14.0 LUFS</span>
+              </div>
+              <div class="master-slider-row">
+                <span>True Peak Ceiling</span>
+                <input id="masterTruePeakRange" type="range" min="-3" max="-0.2" step="0.1" value="-1.0" />
+                <span id="masterTruePeakVal" class="val-readout">-1.0 dBTP</span>
+              </div>
+            </section>
+
+            <section id="masterStemsSection" class="master-rack-section">
+              <div class="master-section-row">
+                <label class="checkbox-label">
+                  <input id="masterUseStemsCheck" type="checkbox" />
+                  <span class="master-section-title">3. Optional 4-Stem Re-Balancing (Demucs)</span>
+                </label>
+              </div>
+              <div id="masterStemsLockedNote" class="master-locked-note hidden">
+                <span>Demucs CLI is not registered yet.</span>
+                <button id="masterOpenToolsLinkBtn" type="button" class="btn btn-outlined btn-xs">Open Tools Setup</button>
+              </div>
+              <div class="master-stems-grid">
+                <div class="master-slider-row">
+                  <span>Vocals</span>
+                  <input id="masterStemVocalsRange" type="range" min="-24" max="12" step="0.5" value="0" />
+                  <span id="masterStemVocalsVal" class="val-readout">0.0 dB</span>
+                </div>
+                <div class="master-slider-row">
+                  <span>Drums</span>
+                  <input id="masterStemDrumsRange" type="range" min="-24" max="12" step="0.5" value="0" />
+                  <span id="masterStemDrumsVal" class="val-readout">0.0 dB</span>
+                </div>
+                <div class="master-slider-row">
+                  <span>Bass</span>
+                  <input id="masterStemBassRange" type="range" min="-24" max="12" step="0.5" value="0" />
+                  <span id="masterStemBassVal" class="val-readout">0.0 dB</span>
+                </div>
+                <div class="master-slider-row">
+                  <span>Other</span>
+                  <input id="masterStemOtherRange" type="range" min="-24" max="12" step="0.5" value="0" />
+                  <span id="masterStemOtherVal" class="val-readout">0.0 dB</span>
+                </div>
+              </div>
+              <div id="masterMatcheringSection" class="master-matchering-row">
+                <label class="checkbox-label">
+                  <input id="masterUseMatcheringCheck" type="checkbox" />
+                  <span>Reference Matchering</span>
+                </label>
+                <select id="masterMatcheringRefSelect" class="select-sm"></select>
+                <span id="masterMatcheringLockedNote" class="master-mini-note">Requires Matchering CLI</span>
+              </div>
+            </section>
+
+            <section class="master-rack-section">
+              <div class="master-section-title">4. Mastering DSP Chain (32-Bit Float)</div>
+              <div class="master-slider-row">
+                <span>Subsonic High-Pass</span>
+                <input id="masterHpHzRange" type="range" min="0" max="120" step="2" value="30" />
+                <span id="masterHpHzVal" class="val-readout">30 Hz</span>
+              </div>
+              <div class="master-slider-row">
+                <span>Low-Mid Cut (250 Hz)</span>
+                <input id="masterLowMidRange" type="range" min="-6" max="3" step="0.2" value="-1.5" />
+                <span id="masterLowMidVal" class="val-readout">-1.5 dB</span>
+              </div>
+              <div class="master-slider-row">
+                <span>Presence (3 kHz)</span>
+                <input id="masterPresenceRange" type="range" min="-4" max="6" step="0.2" value="1.5" />
+                <span id="masterPresenceVal" class="val-readout">+1.5 dB</span>
+              </div>
+              <div class="master-slider-row">
+                <span>Air Shelf (10 kHz)</span>
+                <input id="masterAirRange" type="range" min="-4" max="6" step="0.2" value="1.5" />
+                <span id="masterAirVal" class="val-readout">+1.5 dB</span>
+              </div>
+              <div class="master-slider-row">
+                <span>Stereo Width</span>
+                <input id="masterWidthRange" type="range" min="50" max="160" step="2" value="112" />
+                <span id="masterWidthVal" class="val-readout">112%</span>
+              </div>
+              <label class="checkbox-label" style="margin:4px 0 8px;">
+                <input id="masterMonoBassCheck" type="checkbox" checked />
+                <span>Mono Sub-Bass (&lt;120 Hz centered)</span>
+              </label>
+              <div class="master-slider-row">
+                <span>Glue Threshold</span>
+                <input id="masterCompThreshRange" type="range" min="-36" max="-4" step="0.5" value="-16" />
+                <span id="masterCompThreshVal" class="val-readout">-16.0 dB</span>
+              </div>
+              <div class="master-slider-row">
+                <span>Glue Ratio</span>
+                <input id="masterCompRatioRange" type="range" min="1" max="6" step="0.1" value="2.0" />
+                <span id="masterCompRatioVal" class="val-readout">2.0:1</span>
+              </div>
+              <div class="master-slider-row">
+                <span>Attack / Release</span>
+                <div class="master-dual-inputs">
+                  <input id="masterCompAttackRange" type="range" min="5" max="120" step="5" value="35" title="Attack ms" />
+                  <span id="masterCompAttackVal" class="val-readout">35 ms</span>
+                  <input id="masterCompReleaseRange" type="range" min="40" max="600" step="10" value="180" title="Release ms" />
+                  <span id="masterCompReleaseVal" class="val-readout">180 ms</span>
+                </div>
+              </div>
+              <div class="master-slider-row">
+                <span>Tape Warmth</span>
+                <input id="masterWarmthRange" type="range" min="0" max="100" step="2" value="18" />
+                <span id="masterWarmthVal" class="val-readout">18%</span>
+              </div>
+            </section>
+
+            <div class="master-run-bar">
+              <label class="field-group field-inline" style="flex:0 0 auto;">
+                <span>Output Format</span>
+                <select id="masterFormatSelect" class="select-sm">
+                  <option value="m4a">M4A (AAC 256k)</option>
+                  <option value="mp3">MP3 (320k)</option>
+                  <option value="wav">WAV (24-bit 48k)</option>
+                </select>
+              </label>
+              <button id="runMasterBtn" type="button" class="btn btn-primary" style="flex:1;">
+                <span class="material-symbols-rounded">auto_awesome</span>
+                <span>Run Mastering</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Right Column: Metrics, A/B Waveform Player & Apply -->
+          <div class="master-preview-col">
+            <section class="master-rack-section">
+              <div class="master-section-title">Pipeline Progress &amp; EBU R128 Verification</div>
+              <div id="masterProgressWrap" class="master-progress-wrap">
+                <div class="master-progress-track">
+                  <div id="masterProgressFill" class="master-progress-fill" style="width:0%"></div>
+                </div>
+                <div id="masterStageText" class="master-stage-text">Select a song or project clip and click Run Mastering.</div>
+              </div>
+              <div id="masterWarningsList" class="master-warnings-list hidden"></div>
+
+              <div class="master-metrics-grid">
+                <div class="master-metric-card">
+                  <div class="master-metric-head">BEFORE (Original)</div>
+                  <div class="master-metric-line"><span>Integrated</span><strong id="masterBeforeLufs">-- LUFS</strong></div>
+                  <div class="master-metric-line"><span>True Peak</span><strong id="masterBeforeTp">-- dBTP</strong></div>
+                  <div class="master-metric-line"><span>LRA</span><strong id="masterBeforeLra">-- LU</strong></div>
+                </div>
+                <div class="master-metric-card mastered">
+                  <div class="master-metric-head">AFTER (Mastered)</div>
+                  <div class="master-metric-line"><span>Integrated</span><strong id="masterAfterLufs">-- LUFS</strong></div>
+                  <div class="master-metric-line"><span>True Peak</span><strong id="masterAfterTp">-- dBTP</strong></div>
+                  <div class="master-metric-line"><span>LRA</span><strong id="masterAfterLra">-- LU</strong></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="master-rack-section">
+              <div class="master-section-row">
+                <div class="master-section-title">A/B Comparison Player (Sample-Accurate WAV)</div>
+                <label class="checkbox-label" title="Attenuate louder version during A/B playback for fair comparison">
+                  <input id="masterLevelMatchCheck" type="checkbox" checked />
+                  <span>Level-Match</span>
+                </label>
+              </div>
+              <div class="master-waveform-wrap">
+                <canvas id="masterWaveformCanvas" width="640" height="110"></canvas>
+              </div>
+              <div class="master-transport-bar">
+                <button id="masterPlayPauseBtn" type="button" class="btn btn-tonal btn-sm" disabled>
+                  <span id="masterPlayPauseIcon" class="material-symbols-rounded">play_arrow</span>
+                  <span>Play</span>
+                </button>
+                <span id="masterTimeLabel" class="val-readout">00:00.0 / 00:00.0</span>
+                <div class="master-ab-toggle" role="group" aria-label="A/B Bypass Toggle">
+                  <button id="masterAbOrigBtn" type="button" class="btn btn-outlined btn-sm" disabled>A: Original</button>
+                  <button id="masterAbMastBtn" type="button" class="btn btn-outlined btn-sm active" disabled>B: Mastered</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="master-rack-section">
+              <div class="master-section-title">Export &amp; Montage Integration</div>
+              <div class="master-apply-buttons">
+                <button id="masterDownloadBtn" type="button" class="btn btn-outlined" disabled>
+                  <span class="material-symbols-rounded">download</span>
+                  <span>Download File</span>
+                </button>
+                <button id="masterApplySourceBtn" type="button" class="btn btn-tonal" disabled>
+                  <span class="material-symbols-rounded">library_add</span>
+                  <span>Add to Sources</span>
+                </button>
+                <button id="masterApplyTimelineBtn" type="button" class="btn btn-primary" disabled>
+                  <span class="material-symbols-rounded">playlist_add_check</span>
+                  <span>Apply Master to Timeline</span>
+                </button>
+              </div>
+
+              <div id="masterMuxOptionsWrap" class="master-mux-box">
+                <div class="master-mux-row">
+                  <label class="field-group">
+                    <span>Mux into Video Clip (New MP4 Source)</span>
+                    <select id="masterMuxVideoSelect" class="select-sm"></select>
+                  </label>
+                  <label class="field-group" style="max-width:130px;">
+                    <span>Video Codec</span>
+                    <select id="masterMuxCodecSelect" class="select-sm">
+                      <option value="h264">H.264</option>
+                      <option value="h265">HEVC (H.265)</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="master-mux-actions">
+                  <label class="checkbox-label" title="Keep checked off for lossless -c:v copy; check to force NVENC re-encode">
+                    <input id="masterMuxReencodeCheck" type="checkbox" />
+                    <span>Force NVENC Re-encode (unchecked = lossless video copy)</span>
+                  </label>
+                  <button id="masterApplyMuxBtn" type="button" class="btn btn-tonal btn-sm" disabled>
+                    <span class="material-symbols-rounded">movie_edit</span>
+                    <span>Mux Mastered MP4</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="masterCloseFooterBtn" type="button" class="btn btn-outlined">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Update & Restart Blocking Overlay -->
+  <div id="updateOverlay" class="update-overlay hidden">
+    <div class="update-overlay-card">
+      <div class="update-spinner"></div>
+      <h3 id="updateOverlayTitle">Updating gCut-W and restarting...</h3>
+      <p id="updateOverlaySub">Fetching latest changes from GitHub and waiting for server health check...</p>
+    </div>
+  </div>
+
+  <!-- Toast Notifications -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <!-- Persistent Per-Player RGB feColorMatrix Filters -->
+  <svg style="position:absolute;width:0;height:0;pointer-events:none" aria-hidden="true">
+    <defs>
+      <filter id="clip-rgb-filter-a" color-interpolation-filters="sRGB">
+        <feColorMatrix id="clipRgbMatrixA" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0" />
+      </filter>
+      <filter id="clip-rgb-filter-b" color-interpolation-filters="sRGB">
+        <feColorMatrix id="clipRgbMatrixB" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0" />
+      </filter>
+      <filter id="fx-chromatic-filter" x="-6%" y="-6%" width="112%" height="112%" color-interpolation-filters="sRGB">
+        <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="rOnly" />
+        <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="gOnly" />
+        <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="bOnly" />
+        <feOffset id="fxChromaticRedOffset" in="rOnly" dx="-4" dy="1" result="rShift" />
+        <feOffset id="fxChromaticBlueOffset" in="bOnly" dx="4" dy="-1" result="bShift" />
+        <feBlend in="rShift" in2="gOnly" mode="screen" result="rg" />
+        <feBlend in="rg" in2="bShift" mode="screen" />
+      </filter>
+    </defs>
+  </svg>
+
+  <!-- Text Template Picker Popover -->
+  <div id="textMenuPopover" class="text-menu-popover hidden" role="menu" aria-label="Add Text Template">
+    <div class="text-menu-header">Add Text / Title at Playhead</div>
+    <button type="button" class="text-menu-item" data-text-template="act_center">
+      <span class="material-symbols-rounded">title</span>
+      <span><strong>Act / Chapter Title</strong><small>Centered two-line cinematic title</small></span>
+    </button>
+    <button type="button" class="text-menu-item" data-text-template="lower_third">
+      <span class="material-symbols-rounded">label</span>
+      <span><strong>Lower Third / Location</strong><small>Bottom card with accent bar</small></span>
+    </button>
+    <button type="button" class="text-menu-item" data-text-template="credits_scroll">
+      <span class="material-symbols-rounded">history_edu</span>
+      <span><strong>Final Credits (Scroll)</strong><small>Rolling # Sections &amp; Role | Name</small></span>
+    </button>
+    <button type="button" class="text-menu-item" data-text-template="end_card">
+      <span class="material-symbols-rounded">movie_edit</span>
+      <span><strong>End Card</strong><small>Closing card over dimmed video</small></span>
+    </button>
+    <button type="button" class="text-menu-item" data-text-template="custom">
+      <span class="material-symbols-rounded">edit</span>
+      <span><strong>Custom Free Text</strong><small>Drag freely anywhere on preview</small></span>
+    </button>
+  </div>
+
+  <!-- Text Clip Right-Click Context Menu -->
+  <div id="textClipContextMenu" class="fx-context-menu hidden" role="menu" aria-label="Text Clip Actions">
+    <button id="txtCtxDuplicateBtn" type="button" class="fx-ctx-btn">
+      <span class="material-symbols-rounded">content_copy</span>
+      <span>Duplicate Text</span>
+    </button>
+    <button id="txtCtxToggleLayerBtn" type="button" class="fx-ctx-btn">
+      <span class="material-symbols-rounded">layers</span>
+      <span id="txtCtxToggleLayerLabel">Send Under FX</span>
+    </button>
+    <button id="txtCtxDeleteBtn" type="button" class="fx-ctx-btn fx-ctx-delete">
+      <span class="material-symbols-rounded">delete</span>
+      <span>Delete Text</span>
+    </button>
+  </div>
+
+  <script src="/text-renderer.js?v=20261222c"></script>
+  <script src="/app.js?v=20261222c"></script>
+</body>
+</html>

@@ -1,0 +1,475 @@
+{
+  "version": "1.8.0",
+  "scheme": {
+    "tiny": "+0.0.1",
+    "minor": "+0.1.0",
+    "major": "+1.0.0"
+  },
+  "changelog": [
+    {
+      "version": "1.8.0",
+      "type": "minor",
+      "date": "2026-12-22",
+      "title": "gCut-W Windows x64 + NVIDIA Edition (Full v1.8.0 Feature Parity)",
+      "changes": [
+        "Initial separate Windows x64 build (gCut-W) powered by the zero-dependency Python 3 standard-library backend (server.py) and native start.bat launcher with validated Python 3.9+ detection",
+        "Added NVIDIA NVENC hardware encoding (h264_nvenc / hevc_nvenc with VBR CQ and bitrate modes) for MP4 exports, 48 fps caches, and Master Audio muxing, with automatic libx264/libx265 software fallback",
+        "Added NVIDIA GPU detection via nvidia-smi with CUDA (-d cuda) Demucs stem separation, optional Vulkan GPU selection for rife-ncnn-vulkan.exe and realesrgan-ncnn-vulkan.exe, and hidden subprocess windows (CREATE_NO_WINDOW)",
+        "Added Windows This PC virtual root and drive-letter switching (C:\\, D:\\, etc.), NTFS hardlink cloning, Videos & VST3 shortcuts, mandatory file-locking retries (WinError 32/5), pre-delete media handle release, and always-on FFmpeg filter_complex script files",
+        "Replaced macOS shell self-update and Bash tools installer with pure-Python GitHub self-update/detached restart and a Windows PowerShell (.ps1) Tools Setup generator (Static Gyan.dev / Winget + Python 3.11 CUDA/CPU venv)",
+        "Includes full gCut v1.8.0 parity: TXT Text & Titles track (5 templates, 14 animations, Above/Under FX ordering, bundled offline Latin-only fonts + custom font upload), AI Morph Bridge & Upscale/Sharpen, Tier 1 Transitions & Video FX, Master Audio Studio, Beat Detection & MagSnap, and 5-minute chunked cached exports"
+      ]
+    },
+    {
+      "version": "1.8.0-macos",
+      "type": "minor",
+      "date": "2026-12-22",
+      "title": "Text & Titles Over Video (Templates, Animations, Local & Custom Fonts)",
+      "changes": [
+        "Added a dedicated TXT track above the FX line with 5 ready-made templates (Act / Chapter Center Title, Lower Third Location Card, Scrolling Final Credits, End Card, and Custom Free Text) and direct drag-to-position on the preview stage with center guides",
+        "Added 14 appearance and disappearance animations (None, Fade, Slide Left/Right/Up/Down, Wipe, Blur Fade, Zoom In/Out, Pop, Credits Scroll, plus per-frame kinetic Typewriter and Tracking Expand) rendered with exact Canvas2D parity between live preview and FFmpeg export",
+        "Added per-clip Layer Order toggle (Above FX vs Under FX) so titles can either stay crisp above Video FX or blend underneath Fog, Sepia, Black & White, Vignette, VHS, Blur, and other FX filters in both preview and export",
+        "Bundled 6 local offline Latin-only OFL fonts (Montserrat, Cinzel, Playfair Display, Oswald, Fredoka, JetBrains Mono) plus custom .ttf/.otf/.woff2/.woff font upload stored in the local fonts library",
+        "Integrated Undo/Redo, MagSnap drag/trim, duplicate/delete context menu, 24p/48p and 5-minute chunked export caching, and updated the local Material Symbols Rounded icon font to 112 icons"
+      ]
+    },
+    {
+      "version": "1.7.1",
+      "type": "tiny",
+      "date": "2026-12-22",
+      "title": "AI Morph Upscale / Sharpen & Separate Segment Conversion",
+      "changes": [
+        "Upgraded AI Morph preview sprite resolution from 640px bilinear to HD Lanczos (up to 1280px, -q:v 2) to eliminate preview blurriness",
+        "Added Upscale / Sharpen modes (Original, Restore Sharpness 1×, Upscale 2× up to 4K) using local realesrgan-ncnn-vulkan AI super-resolution when installed with built-in FFmpeg Lanczos + CAS + unsharp fallback",
+        "Added 1-click Make Separate Segment button to convert an AI Morph bridge into a permanent All-Intra (-g 1) video clip in sources/ spliced directly into Track V1 (preserving exact timeline length & audio sync) for full Color, Exposure, Speed, Reverse, Mirror, and Trim editing",
+        "Updated third-party editor wording in changelog and transition labels to Popular video editors"
+      ]
+    },
+    {
+      "version": "1.7.0",
+      "type": "minor",
+      "date": "2026-12-22",
+      "title": "AI Morph Bridge (Seamless Seam Frame Generator)",
+      "changes": [
+        "Added AI Morph Bridge junction transition (Insert Extra Frames, 2–24f at 24p / 4–48f at 48p, default 8f) that synthesizes smooth intermediate frames between adjacent clips without trimming either clip",
+        "Uses local GPU RIFE AI (rife-ncnn-vulkan) with ease-in-out timing and automatic FFmpeg optical-flow (minterpolate) fallback, cached per seam hash in project cache/",
+        "Added instant lag-free timeline preview and frame-by-frame scrubbing via sprite-sheet canvas overlay (keeping both video players preloaded for zero black flashes) plus seamless 24p/48p and chunked MP4 export"
+      ]
+    },
+    {
+      "version": "1.6.0",
+      "type": "minor",
+      "date": "2026-12-21",
+      "title": "Tier 1 Popular Video Editors Transitions & Video FX Pack (Native Local FFmpeg)",
+      "changes": [
+        "Added 13 new native FFmpeg transitions with live browser previews: Pull In / Pull Out (Zoom Cut), 4-direction Whip Pan (motion-blurred slide), Glitch / RGB Cut, Cross Dissolve, Circle Open / Circle Close, Radial, Pixelize, and Squeeze",
+        "Added 12 new FX Track video filters with live browser previews and 0%–100% intensity control: Camera / Beat Shake, Halo / Dreamy Glow (Bloom), Chromatic Aberration (RGB Split), Retro VHS, Retro DV, Film Grain, Vignette, Gaussian / Lens Blur, Blur In-Out, Light Leaks / Film Burn, Film Dust & Scratches, and Strobe / Flash Pulse",
+        "Updated local Material Symbols Rounded icon font bundle to 108 icons (~28 KB) for the new transition options"
+      ]
+    },
+    {
+      "version": "1.5.21",
+      "type": "tiny",
+      "date": "2026-12-21",
+      "title": "Local Bundled UI Icons (Zero Remote Icon Loading)",
+      "changes": [
+        "Bundled a local subsetted Material Symbols Rounded .woff2 font (~26 KB) and public/fonts/icons.json manifest containing all 99 UI icons used by gCut",
+        "Removed remote Material Symbols Rounded fetching from Google Fonts so icons render instantaneously and work 100% offline",
+        "Added <link rel=\"preload\"> and immutable browser caching for local .woff2 font assets in both server.py and server.js"
+      ]
+    },
+    {
+      "version": "1.5.20",
+      "type": "tiny",
+      "date": "2026-12-21",
+      "title": "Full Export Option for Project ZIP Archives",
+      "changes": [
+        "Added a \"Full Export\" checkbox (unchecked by default) in the Projects Hub ZIP bar",
+        "When enabled, Project ZIP export bundles every file in the project's sources/ and cache/ folders — including unused sources, extra on-disk files, thumbnails, peaks, beat caches, export chunk caches, and 48p FFmpeg & RIFE interpolated videos — while still excluding rendered files in exports/",
+        "Preserved interpolated48 / interpolated48Engines metadata on Full Export so re-importing a Full Export archive restores cached 48p FFmpeg and RIFE streams immediately without re-interpolating"
+      ]
+    },
+    {
+      "version": "1.5.19",
+      "type": "tiny",
+      "date": "2026-12-20",
+      "title": "Keep 24p Frame Duplication, Project-Driven Export & 48p Export Readiness Guard",
+      "changes": [
+        "Removed 48 fps / interpolation engine selectors from the Export modal; exports always use the project's configured frame rate and per-clip overrides",
+        "Added per-clip right-click option \"Keep 24p\" (amber 24p🔒 badge) that skips interpolation and duplicates every frame (1 1 2 2 3 3 4 4…) during 48 fps export to avoid optical-flow/AI artifacts",
+        "Blocked starting a 48 fps export (in both UI and server API) while any required in-use video is still converting or unconverted, and added a styled \"Convert In-Use Videos to 48 fps\" button directly inside the Export modal for unconverted clips",
+        "Required 24 fps projects to be switched to 48 fps in Project Settings before \"Convert In-Use Videos to 48 fps\" can be triggered"
+      ]
+    },
+    {
+      "version": "1.5.18",
+      "type": "tiny",
+      "date": "2026-12-20",
+      "title": "Per-Clip Force 48p RIFE / FFmpeg Conversion & Export Override",
+      "changes": [
+        "Added right-click context menu options on timeline video clips: Force 48p RIFE (magenta), Force 48p FFmpeg (cyan), and Use Project Default FPS to reset overrides",
+        "Persisted per-clip forced48Engine overrides and multi-engine source caches (interpolated48Engines) in both server.py and server.js so manual locks survive project FPS/engine changes, merges, and video replacement",
+        "Honored per-clip RIFE/FFmpeg overrides in preview playback, batch 48 fps conversion, chunked export hashing/RIFE pre-pass, and 48 fps export; added a non-blocking warning when exporting 24 fps with forced 48p clips"
+      ]
+    },
+    {
+      "version": "1.5.17",
+      "type": "tiny",
+      "date": "2026-12-19",
+      "title": "Video+Audio Locking, Styled 48p Convert Button, Icon-Only Save Badge & Volume +/- Controls",
+      "changes": [
+        "Styled the 'Convert In-Use Videos to 48 fps' button to match the active engine colors: cyan for FFmpeg Native and magenta for RIFE AI",
+        "Added cross-track Video+Audio locking (avLockGroupId) allowing 1 video clip and 1 or more audio clips (A1–A3) to be locked together, moved and trimmed while preserving exact time structure, duplicated/deleted as a unit, and blocking Reverse while locked with attached audio",
+        "Changed the top Saved status badge to an icon-only circle with dynamic on-hover tooltip text (Saved / Saving...)",
+        "Added compact − / + buttons (-1% / +1%) around the clip volume slider and removed the redundant volume icon on the left"
+      ]
+    },
+    {
+      "version": "1.5.16",
+      "type": "tiny",
+      "date": "2026-12-13",
+      "title": "Preserve Trim Settings & Connectors on Video Replacement",
+      "changes": [
+        "Replacing a timeline video clip now preserves existing trim bounds (inFrame, outFrame), playback speed, reverse/mirror state, and incoming/outgoing junction connectors",
+        "Shows a warning when the replacement video has a different total length than the original source while keeping the exact start trim and trimmed frame count",
+        "Blocks replacement when the new video has fewer total frames than required to keep the clip's start trim and frame count (disabling Replace in the modal and rejecting direct calls cleanly)"
+      ]
+    },
+    {
+      "version": "1.5.15",
+      "type": "tiny",
+      "date": "2026-12-13",
+      "title": "Audio Beat Detection, Beat Magnet Dots & MagSnap Snapping",
+      "changes": [
+        "Added popular video editors style on-demand audio beat detection via right-click menu on A0 and A1–A3 audio clips (Detect Beats Main / Detailed / Clear Beat Dots), powered by a two-band onset + dynamic programming beat tracker with per-source disk caching in both server.py and server.js",
+        "Rendered a 2px golden beat rail with 5×5px square beat dots across beat-enabled audio clips (supporting trimming, speed, reverse, locked audio groups, and direct click-to-jump playhead navigation)",
+        "Integrated beat dots as magnetic connectors across MagSnap: Video Track left/right trims, audio/locked-group drags and trims, FX drags/trims, and ruler/empty-lane playhead clicks snap directly onto beat dots"
+      ]
+    },
+    {
+      "version": "1.5.14",
+      "type": "tiny",
+      "date": "2026-12-13",
+      "title": "Cross-Track Audio Multi-Select & Audio Lock Groups",
+      "changes": [
+        "Added Cmd/Ctrl+Click multi-select and Shift+Click range select across manual audio timelines (A1–A3), with an informative prompt if attempting to lock auto-linked A0 clips",
+        "Added Lock Audio Together via right-click menu: assigns a lock group and moves all locked audio elements onto a single audio timeline (topmost involved A1 > A2 > A3) while preserving exact start times and allowing overlaps",
+        "Added shared locked audio group behavior: bounding amber highlight span, atomic horizontal & cross-track drag without self-snapping, outer-edge trim handles and fades, group Volume & Mute controls, Duplicate Locked Group, Delete, Unlock Audio Group, atomic ripple/shift, Undo/Redo across relocated lanes, plus server.py/server.js normalization and merge remapping"
+      ]
+    },
+    {
+      "version": "1.5.13",
+      "type": "tiny",
+      "date": "2026-12-12",
+      "title": "5-Minute Segmented Export With Cached Chunk Reuse",
+      "changes": [
+        "Automatically splits projects longer than 5 minutes (or over 30 Video Track clips) into ~5-minute chunks rendered cleanly at transition-free junctions or safe clip bodies, avoiding macOS open-file and encoder session limits",
+        "Persists rendered 5-minute intermediate chunks inside each project's cache/export_chunks/ folder keyed by content-hashed chunk-relative timeline, media, effects, audio, and export settings so unchanged segments are reused automatically on future exports",
+        "Stitches cached and newly rendered parts into the final MP4 with lossless video copy (-c:v copy) and continuous AAC audio encoding, and reports multi-part progress and cache reuse in both server.py and server.js"
+      ]
+    },
+    {
+      "version": "1.5.12",
+      "type": "tiny",
+      "date": "2026-12-12",
+      "title": "Single-Line Color Panel, Verify Hover Tooltip & Persisted Sources Filters",
+      "changes": [
+        "Reflowed all 7 Color panel controls onto a single row per parameter (label, − button, slider, + button, numeric value) and widened the Color panel to 288px",
+        "Added an instant on-hover 'Verify source files' tooltip to the Sources Verify button",
+        "Persisted the Sources All/Used/Unused and ALL/VID/AUD filter selections in localStorage across page reloads and project switches"
+      ]
+    },
+    {
+      "version": "1.5.11",
+      "type": "tiny",
+      "date": "2026-12-12",
+      "title": "UI Polish, Stepper Buttons & Ungrouped Multi-Delete",
+      "changes": [
+        "Renamed the export Download button label from 'Download MP4' to 'Download'",
+        "Removed the redundant Master button from the timeline inspector panel, leaving Master Audio in the top-right app toolbar next to Tools",
+        "Made the − and + signs on all 7 Color panel sliders clickable buttons that step each parameter by -1 or +1 (supporting locked groups, clamp guards, and Undo)",
+        "Allowed deleting multiple selected Video Track clips even when they are not locked into a group, matching locked-group deletion with connected audio confirmation and ripple handling",
+        "Matched the MagSnap button height (28px) to the top-right toolbar buttons with a compact 13px icon"
+      ]
+    },
+    {
+      "version": "1.5.10",
+      "type": "tiny",
+      "date": "2026-12-12",
+      "title": "Cancel Active Video Export With Confirmation Pop-Up",
+      "changes": [
+        "Added a red Cancel button during active video rendering (both Quick Export and Custom Export) while keeping Close hidden until rendering finishes or stops",
+        "Added a Cancel Video Export? pop-up confirmation dialog asking before interrupting rendering, and wired the Close (×) button while rendering to trigger the same confirmation",
+        "Added POST /api/projects/:id/exports/:jobId/cancel in server.py and server.js to terminate running FFmpeg/RIFE export processes and automatically remove unfinished partial MP4 and filter script files"
+      ]
+    },
+    {
+      "version": "1.5.9",
+      "type": "tiny",
+      "date": "2026-12-12",
+      "title": "Fix FFmpeg 8 Export Failure on Large Timelines (-/filter_complex)",
+      "changes": [
+        "Fixed FFmpeg 8.x export failure (Unrecognized option 'filter_complex_script') when exporting large or complex timelines (>24,000-character filtergraphs)",
+        "Auto-detects FFmpeg 6/7/8+ support for -/filter_complex <file> (cached per binary) with automatic fallback to -filter_complex_script for legacy FFmpeg (< 6.0) in both server.py and server.js"
+      ]
+    },
+    {
+      "version": "1.5.8",
+      "type": "tiny",
+      "date": "2026-12-12",
+      "title": "Right-Click Video Duplication & Multi-Clip Lock Groups",
+      "changes": [
+        "Added right-click Duplicate Video on Video Track clips, placing an exact copy immediately to the right with identical trim, speed, reverse, mirror, color grading, linked A0 audio, and overlapping FX filters while shifting downstream audio and FX",
+        "Added multi-select on the Video Track (Shift+Click range selection and Cmd/Ctrl+Click toggle) with right-click Lock Selected Clips for adjacent video pieces and Unlock Group",
+        "Locked groups operate as a single unified video across Speed, true compound Reverse (reverses clip order, clip reverse state, and internal transition direction), Mirror, Color Grading, atomic drag/reorder, outer edge trim, A0 audio mute toggle, and group deletion",
+        "Added right-click Duplicate Locked Group to create an independent locked copy (with internal transitions, linked A0 audio, and overlapping FX filters) immediately to its right on the timeline"
+      ]
+    },
+    {
+      "version": "1.5.7",
+      "type": "tiny",
+      "date": "2026-12-12",
+      "title": "Right-Click Delete Pop-Up for FX Filters & Narrow FX Bar Fix",
+      "changes": [
+        "Added a right-click context menu on FX filter segments in the timeline with a red Delete FX pop-up button (undoable, removes the filter and refreshes preview)",
+        "Updated deleteSelectedClip() to prioritize an active selected FX filter over stale clip selection so both Delete keys and the Delete button reliably delete FX segments",
+        "Clamped edge trim handles on zoomed-out narrow FX bars so the bar center remains selectable and draggable without fighting the trim handles"
+      ]
+    },
+    {
+      "version": "1.5.6",
+      "type": "tiny",
+      "date": "2026-12-12",
+      "title": "Unused-Space Timeline Seek, Right-Click FX Menu, Gray FX Rail & Single-Row Timeline Toolbar",
+      "changes": [
+        "Left-clicking empty space on the Video Filters (FX) line, Video Track, or Audio A0–A3 lanes now moves the playhead directly to that frame while preserving clip selection, drag, trim, and junction interactions",
+        "Changed the Video Filters (FX) line menu trigger from left-click to right-click only so left-click seeks smoothly without popping open the Add Filter menu",
+        "Updated the FX lane rail background to #999999 at 75% transparency (opacity 0.25)",
+        "Removed the separate second timeline header row and consolidated Timeline, active clip metadata, Add FX, clip/filter inspector controls, Fit, Zoom slider, and Delete into one compact single-row toolbar"
+      ]
+    },
+    {
+      "version": "1.5.5",
+      "type": "tiny",
+      "date": "2026-12-12",
+      "title": "Fix Video Freezing & Black Screen When Switching Between Long Clips",
+      "changes": [
+        "Kept the outgoing clip frame visible during paused and playing clip switches until the incoming video reaches readyState >= 2 and finishes seeking (paired with .stage-video.preloading opacity 0.001 so Chromium/WebKit decode standby hardware frames proactively without showing a black frame)",
+        "Preloads the next Video Track clip up to 6.0s before entry (including Slide overlaps) or after 0.4s of smooth playback, and releases the timeline frame-strip decoder once playback starts",
+        "Eliminated seek-thrashing freeze loops on newly switched clips via a 700ms startup grace window, 1.2s hard-seek cooldown, 0.65s hard-drift threshold preferring smooth playbackRate catch-up, play() promise deduplication, and stall recovery",
+        "Enabled ETag/304 private media stream caching and capped open-ended Range: bytes=start- responses to 4 MB chunks in server.py and server.js (plus relinkedAt cache-busting on relink) to prevent localhost HTTP/1.1 connection exhaustion"
+      ]
+    },
+    {
+      "version": "1.5.4",
+      "type": "tiny",
+      "date": "2026-12-11",
+      "title": "Pin Prebuilt llvmlite 0.45.1 & numba 0.62.1 Wheels for Matchering",
+      "changes": [
+        "Pins prebuilt binary wheels (llvmlite==0.45.1, numba==0.62.1 with --only-binary=llvmlite,numba alongside numpy==1.26.4 and soundfile>=0.12.1) in the Bash installer's Matchering step so Intel x86_64 and Apple Silicon arm64 Macs never attempt an LLVM CMake source build of llvmlite"
+      ]
+    },
+    {
+      "version": "1.5.3",
+      "type": "tiny",
+      "date": "2026-12-11",
+      "title": "Fix Intel Static FFmpeg Download URL (Martin Riedl amd64) & Reuse Existing FFmpeg in Static Mode",
+      "changes": [
+        "Replaced discontinued evermeet.cx Intel FFmpeg/FFprobe URLs (HTTP 410 Gone) with verified https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/{ffmpeg,ffprobe}.zip endpoints",
+        "Updated No-Homebrew Static installer mode to reuse existing local or system FFmpeg/FFprobe (checking PATH, /opt/homebrew/bin, and /usr/local/bin) before downloading",
+        "Updated Mastering Tools Setup Intel FFmpeg slot hint and USER_MANUAL.md download instructions to reference Martin Riedl macOS amd64/arm64 builds"
+      ]
+    },
+    {
+      "version": "1.5.2",
+      "type": "tiny",
+      "date": "2026-12-11",
+      "title": "Fix Intel x86_64 & Python 3.11 Compatibility in Tools Bash Installer",
+      "changes": [
+        "Auto-provisions an isolated Python 3.11 virtual environment via Astral uv when host Python is 3.12+/3.15 (auto-replacing incompatible existing venvs), fixing Demucs & PyTorch wheel resolution errors",
+        "Pins compatible prebuilt wheels per architecture (Intel x86_64: numpy 1.26.4, torch 2.0.1, torchaudio 2.0.2, demucs 4.0.1; Apple Silicon arm64: numpy 1.26.4, torch 2.5.1, torchaudio 2.5.1, demucs 4.1.0)",
+        "Defaults Intel Macs to Static curl + Python 3.11 venv mode, reuses existing system FFmpeg without Homebrew upgrades, disables Brew auto-update/auto-compile on Intel with static fallback, and blocks accidental sudo execution",
+        "Hardened backend symlink inspection (file -bL) and extended tool CLI verification timeouts to 30 seconds for cold PyTorch imports"
+      ]
+    },
+    {
+      "version": "1.5.1",
+      "type": "tiny",
+      "date": "2026-12-11",
+      "title": "Auto-Download Bash Script Generator in Mastering Tools Setup",
+      "changes": [
+        "Added an Auto-Download Bash Script Generator inside Mastering Tools Setup with selectable Homebrew + Python venv or No-Homebrew Static curl + venv modes",
+        "Supports per-tool checkboxes (FFmpeg + FFprobe, Demucs Stems, Matchering CLI wrapper, RIFE AI 48 fps, VST3/AU plugin folders) with live architecture-aware macOS commands, Clipboard Copy, one-click Download .command script, and Re-verify All Tools"
+      ]
+    },
+    {
+      "version": "1.5.0",
+      "type": "minor",
+      "date": "2026-12-11",
+      "title": "Local Song Mastering Studio & Hardware-Aware Tool Registration",
+      "changes": [
+        "Added Mastering Tools Setup (zero-console drag-and-drop or disk registration into ./local_tools) supporting both Apple Silicon (arm64) and Intel Macs (x86_64) for FFmpeg, FFprobe, Demucs/Stem Separator, Matchering CLI, VST3, and AU (.component) bundles",
+        "Implemented Mach-O architecture validation (rejecting arm64-only binaries on Intel Macs and warning about Rosetta 2 on arm64 hosts), automatic Gatekeeper quarantine removal (xattr -cr), chmod +x, binary verification, and a Dynamic Terminal Command Generator fallback",
+        "Added Master Audio Studio (accessible from the toolbar, Sources rows, and Audio Inspector) with a 5-stage 32-bit float DSP pipeline: optional hardware-aware 4-stem rebalancing, subtractive/tonal EQ, mono sub-bass & stereo width, glue compression, harmonic warmth, true-peak brickwall limiter, and verified two-pass EBU R128 loudness normalization",
+        "Added sample-accurate WAV A/B bypass preview with 15ms click-free crossfade & loudness level-matching, .m4a/.mp3/.wav export formats, Timeline replacement, and Video MP4 muxing (preserving lossless -c:v copy or VideoToolbox hardware encoding)"
+      ]
+    },
+    {
+      "version": "1.4.1",
+      "type": "tiny",
+      "date": "2026-12-10",
+      "title": "Add FX Toolbar Button, Inline Selection Hint & FX Transparency (0%–100%)",
+      "changes": [
+        "Moved the oversized 'FX' track button into the Timeline toolbar right after 'Timeline (24 fps Magnetic & Audio Layers)' and renamed it to 'Add FX'",
+        "Moved the idle selection hint ('Select any clip on Video Track or Audio 1–3...') into the Timeline toolbar right after 'Add FX' and auto-collapsed the empty Inspector row when nothing is selected",
+        "Added 0%–100% Transparency (step 5%, default 100%) for Video Filters (Fog, Sepia, Black & White) with live preview scaling and matching single-pass FFmpeg export attenuation"
+      ]
+    },
+    {
+      "version": "1.4.0",
+      "type": "minor",
+      "date": "2026-12-10",
+      "title": "Slide Transitions, Fast Forward/Backward & 5px Video Filters Strip",
+      "changes": [
+        "Added Slide connection transitions (Slide Left, Slide Right, Slide Up, Slide Down) with simultaneous Video 1 out / Video 2 in cubic ease-in-out motion, 0.5s (12f) default duration, and adjustable overlap length",
+        "Added Fast Forward and Fast Backward connection effects featuring 4x speed-burst scrub with subtle motion blur and dipped Track 1 / A0 audio during bursts",
+        "Added a 5px Video Filters (FX) line directly above VID supporting Fog (with atmospheric mist veil), Sepia, and Black & White segments (1.0s default on click, click-and-drag move, and edge-drag resize with MagSnap) rendered live in preview and post-concat in FFmpeg export"
+      ]
+    },
+    {
+      "version": "1.3.2",
+      "type": "tiny",
+      "date": "2026-12-09",
+      "title": "FFmpeg Capitalization, RIFE Magenta Badges & Sources Audio Preview",
+      "changes": [
+        "Standardized all visible 'ffmpeg' text labels across the app and changelog to 'FFmpeg'",
+        "Styled '48p RIFE' Sources badges, RIFE-interpolated timeline '48p' video badges, and RIFE interpolation info icons in magenta while keeping FFmpeg badges cyan",
+        "Added click-to-play audio preview for Sources audio files with interactive preview-stage waveform scrubber, progress bar, and live stereo VU meter"
+      ]
+    },
+    {
+      "version": "1.3.1",
+      "type": "tiny",
+      "date": "2026-12-09",
+      "title": "Project FPS Modal Labels, Projects Hub 24/48 Badges & RIFE Magenta",
+      "changes": [
+        "Updated Project Frame Rate & Interpolation modal option labels to '24 fps (no interpolation)', '48 fps (interpolate on add)', 'FFmpeg native (CPU)', and 'RIFE AI (GPU)'",
+        "Added non-pressable 24 / 48 FPS badges inside Projects Hub rows color-coded yellow (24), cyan (48 FFmpeg), and magenta (48 RIFE), and changed marked hover tooltip text from 'Marked (3-circle)' to 'Marked as'",
+        "Styled top toolbar '48 fps RIFE' indicator in magenta while preserving cyan styling for '48 fps FFmpeg'"
+      ]
+    },
+    {
+      "version": "1.3.0",
+      "type": "minor",
+      "date": "2026-12-09",
+      "title": "48 fps Video Interpolation (FFmpeg Native & RIFE AI GPU)",
+      "changes": [
+        "Added selectable 24 fps / 48 fps Project Target Frame Rate and Interpolation Engine (FFmpeg Native minterpolate AOBMC vs RIFE AI GPU via rife-ncnn-vulkan) in Projects Hub creation, Project Settings modal, and Custom/Quick Export",
+        "Auto-interpolates added, inserted, or replaced VID clips to cached 48 fps MP4 variants in the background while keeping the 24 fps logical editing timeline and exact frame-count/audio sync intact",
+        "Added Convert In-Use Videos to 48 fps batch action in Project Settings (reusing cached files and skipping native >= 47.5 fps sources), chunked RIFE processing with scene-cut protection (scdet=t=12), and ?variant=48 smooth preview playback",
+        "Documented optional manual macOS RIFE (rife-ncnn-vulkan + rife-v4.6) installation without Homebrew and 48 fps workflows in USER_MANUAL.md"
+      ]
+    },
+    {
+      "version": "1.2.5",
+      "type": "tiny",
+      "date": "2026-12-08",
+      "title": "Flush VID & A0 Timeline Tracks",
+      "changes": [
+        "Removed the vertical gap and horizontal divider border between VID and A0 timeline tracks so auto-linked A0 audio clips sit flush directly beneath their parent VID clips",
+        "Flattened the touching seam corners on linked VID and A0 clips while keeping silent VID clips rounded, aligned VID/A0 track header buttons and junction markers, and reclaimed the saved vertical space for the preview monitor"
+      ]
+    },
+    {
+      "version": "1.2.4",
+      "type": "tiny",
+      "date": "2026-12-06",
+      "title": "Sources Ordering: Recently Added First",
+      "changes": [
+        "All Sources now sort recently-added-first across both unfiltered and filtered views so newly added clips, extracted audio, and merged assets always appear at the top of the list",
+        "Added addedAt timestamps on imported, linked, extracted, and merged sources while preserving original ordering on missing-file relink"
+      ]
+    },
+    {
+      "version": "1.2.3",
+      "type": "tiny",
+      "date": "2026-12-06",
+      "title": "Playback FPS & Smoothness Optimization",
+      "changes": [
+        "Windowed the audio pool around the playhead (-1.5s to +4.0s) and skipped unchanged Web Audio automation calls so long multi-clip projects no longer saturate localhost sockets or queue redundant audio events",
+        "Relaxed mid-playback video/audio drift resync thresholds (with gentle playbackRate nudging on video) to eliminate continuous keyframe seek-stutter loops",
+        "Dirty-checked video color filters, SVG RGB matrices (skipped when RGB is zeroed), mirror transforms, fade overlays, and preview badges, and paused background timeline end-frame decoding during playback",
+        "Switched timeline playhead updates to GPU translate3d (skipped in fullscreen) and bypassed hidden VU meter redraws in fullscreen while reusing VU typed-array and gradient buffers"
+      ]
+    },
+    {
+      "version": "1.2.2",
+      "type": "tiny",
+      "date": "2026-12-06",
+      "title": "VID Clip Frame Strip & A0 Waveform Cleanup",
+      "changes": [
+        "VID clips that have linked A0 audio no longer draw the duplicate waveform visualization",
+        "VID clip thumbnails now show the first frame at the left and the last frame at the right end of the clip; if the last frame does not fully fit, its right-hand portion is shown",
+        "Leftover space between the first and last frames is filled with gray (#444444 night theme, #BBBBBB day theme); clips too short for one whole frame still show the cropped first frame"
+      ]
+    },
+    {
+      "version": "1.2.1",
+      "type": "tiny",
+      "date": "2026-12-06",
+      "title": "Dedicated A0 Auto-Linked Video Audio Track",
+      "changes": [
+        "Added A0 (auto-managed video audio) track at the top of the audio stack right beneath VID; manual drops onto A0 are blocked and A0 clips cannot be deleted directly without deleting their linked video (per-clip and whole-track Mute supported)",
+        "Automatically extracts or reuses <stem>.m4a and links it on A0 whenever a video clip with audio is added, inserted, or replaced on VID, silencing duplicate embedded video audio in playback and export",
+        "Synchronizes trims, splits, reorders, speed changes, Reverse (live reversed Web Audio + FFmpeg areverse), and Horizontal Mirror (live Web Audio L/R channel swap + FFmpeg pan=stereo|c0=c1|c1=c0) from VID clips to their linked A0 clips",
+        "Added A0 button pop-up with Mute/Unmute and Re-create & Re-add All Video Audio actions, plus right-click menu on VID clips to Add & Link A0 Audio",
+        "Deleting a VID clip prompts to delete connected audio or move kept A0 audio to the first free A1–A3 line (disabling Keep Audio when all A1–A3 lines are occupied)"
+      ]
+    },
+    {
+      "version": "1.2.0",
+      "type": "minor",
+      "date": "2026-12-06",
+      "title": "Projects Hub Redesign, Merge Projects (+ Project) & Sources Multi-Filter",
+      "changes": [
+        "Redesigned Projects Hub cards into a clean 3-line layout: clickable project name on line 1, Modified / length / clip count on line 2, and all action buttons on line 3 (with Export ZIP renamed to Export)",
+        "Added + Project merge workflow with a 3-circle merge-target toggle icon: only 3-circle marked projects can receive merged timelines, 3-circle projects cannot be added to other projects until unmarked, in-use assets & shifted timeline clips are appended without altering the source project, target project opens automatically after merge, and the source project displays the Merged icon in place of the 3-circle toggle",
+        "Added dual 3-position Sources filter selectors below the filename search bar (All | Used | Unused and ALL | VID | AUD) combinable simultaneously with filename search"
+      ]
+    },
+    {
+      "version": "1.1.0",
+      "type": "minor",
+      "date": "2026-12-06",
+      "title": "Version History, Auto Update Alerts, Sources Filter & Track Mute",
+      "changes": [
+        "Display current version badge (v1.1.0) next to the gCut title with clickable full Version Changelog modal",
+        "Check GitHub for updates on startup and every 24 hours, with a slow blinking yellow border alert on the Update button when a newer version is available",
+        "Add live filename search/filter input at the top of Sources",
+        "Replace verbose timeline header labels with compact VID, A1, A2, and A3 buttons, with click-to-mute on A1/A2/A3 (persisted per project and honored during playback and MP4 export)",
+        "Unify top-right toolbar button heights across PNG 1080p, gCrop, Update, Export MP4, Custom, and History"
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "type": "major",
+      "date": "2026-12-06",
+      "title": "gCut Core Studio Release",
+      "changes": [
+        "Zero-dependency Python 3 standard-library backend (server.py) with macOS built-in launch (start.command) and optional Node.js fallback (server.js)",
+        "Isolated multi-project workspace under ~/Documents/MontageStudio/projects/ with zero-copy APFS hardlink project duplication",
+        "Project ZIP Export / Import bundling only in-use timeline assets and cache (excluding rendered exports/*.mp4)",
+        "4-track non-destructive 24 fps timeline: sequential magnetic Video Track + 3 compact 50%-height Audio tracks (Audio 1–3) with MagSnap, Undo/Redo, and 2s auto-save",
+        "1-frame precision trimming, Playhead Split (S), Trim Left ([), Trim Right (]), clip speed (0.25x–4.0x), Reverse, and Horizontal Mirror",
+        "Video-linked audio synchronization: audio clips starting within a Video Track clip move automatically when the video moves, and prompt with affected track list on video delete",
+        "Automatic background .m4a AAC extraction (reusing existing matching .m4a without duplicates) when dropping video clips onto Audio tracks",
+        "Junction transitions on Video Track: 1-frame 50/50 Transform blend and symmetrical Fade Black / Fade White transitions",
+        "7-slider per-clip Color Grading panel (Exposure, Saturation, Contrast, Hue, Red, Green, Blue) with live Web preview and exact FFmpeg export filters",
+        "Single-pass deduplicated FFmpeg exporter supporting 720p, 1080p, 2K (2560x1440), and 4K UHD, H.264/H.265, VideoToolbox hardware acceleration, CRF/Bitrate/Preset modes, and Export History modal with disk deletion",
+        "Dual-player gap-free preview stage, black-screen audio-only playback, 16:9 full-screen HUD, live Stereo VU meter, and Sources preview click-to-play with progress scrubber",
+        "Drop-over existing Video Track clip prompt (Replace / Insert Before / Insert After) with duration mismatch notice and First Frame timeline thumbnails",
+        "4K PNG to 1920x1080 PNG converter, embedded gCrop (4K Aspect Ratio Studio), Change-Date macOS folder browser, Day/Night themes, and one-click GitHub self-update"
+      ]
+    }
+  ]
+}
