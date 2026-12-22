@@ -31,8 +31,10 @@ import tarfile
 import tempfile
 import threading
 import time
+import traceback
 import urllib.parse
 import urllib.request
+import webbrowser
 import zipfile
 
 if sys.platform == 'win32':
@@ -222,11 +224,110 @@ ai_morph_inflight_locks = {}
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(APP_DIR, 'public')
 VERSION_FILE = os.path.join(APP_DIR, 'version.json')
+LOG_FILE = (
+    os.path.abspath(str(os.environ.get('GCUT_LOG_FILE')).strip())
+    if str(os.environ.get('GCUT_LOG_FILE') or '').strip()
+    else os.path.join(APP_DIR, 'gCut-w.log')
+)
+_log_lock = threading.Lock()
+_log_file_handle = None
+
+
+class _TeeLogStream:
+    def __init__(self, orig_stream, log_handle, tag='SERVER'):
+        self._orig = orig_stream
+        self._log = log_handle
+        self._tag = tag
+        self._at_line_start = True
+
+    def _timestamp(self):
+        return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+    def write(self, data):
+        if not data:
+            return 0
+        if isinstance(data, bytes):
+            text = data.decode('utf-8', errors='replace')
+        else:
+            text = str(data)
+        with _log_lock:
+            if self._orig is not None:
+                try:
+                    self._orig.write(text)
+                    self._orig.flush()
+                except Exception:
+                    pass
+            if self._log is not None:
+                try:
+                    parts = text.splitlines(True)
+                    for part in parts:
+                        if self._at_line_start and part not in ('\n', '\r\n', '\r'):
+                            self._log.write('[{}] [{}] '.format(self._timestamp(), self._tag))
+                        self._log.write(part)
+                        self._at_line_start = part.endswith(('\n', '\r'))
+                    self._log.flush()
+                except Exception:
+                    pass
+        return len(text)
+
+    def flush(self):
+        with _log_lock:
+            if self._orig is not None:
+                try:
+                    self._orig.flush()
+                except Exception:
+                    pass
+            if self._log is not None:
+                try:
+                    self._log.flush()
+                except Exception:
+                    pass
+
+    def isatty(self):
+        try:
+            return bool(self._orig and self._orig.isatty())
+        except Exception:
+            return False
+
+
+def setup_file_logging():
+    global _log_file_handle
+    try:
+        os.makedirs(os.path.dirname(LOG_FILE) or APP_DIR, exist_ok=True)
+        already_has_launcher = False
+        if os.path.isfile(LOG_FILE):
+            try:
+                with open(LOG_FILE, 'r', encoding='utf-8', errors='replace') as rf:
+                    head = rf.read(512)
+                already_has_launcher = ('=== gCut-W Launcher Start' in head)
+            except Exception:
+                pass
+        _log_file_handle = open(LOG_FILE, 'a', encoding='utf-8', errors='replace')
+        if not already_has_launcher:
+            _log_file_handle.write('\n=== gCut-W Server Start ({}) ===\n'.format(datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+            _log_file_handle.flush()
+        sys.stdout = _TeeLogStream(sys.stdout, _log_file_handle, tag='SERVER')
+        sys.stderr = _TeeLogStream(sys.stderr, _log_file_handle, tag='ERROR')
+
+        def _log_excepthook(exc_type, exc_value, exc_tb):
+            tb_txt = ''.join(traceback.format_exception(exc_type, exc_value, exc_tb))
+            sys.stderr.write('Unhandled exception:\n' + tb_txt + '\n')
+
+        sys.excepthook = _log_excepthook
+        if hasattr(threading, 'excepthook'):
+            def _thread_excepthook(args):
+                tb_txt = ''.join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback))
+                tname = getattr(args.thread, 'name', 'thread')
+                sys.stderr.write('Unhandled thread exception ({}):\n{}\n'.format(tname, tb_txt))
+
+            threading.excepthook = _thread_excepthook
+    except Exception:
+        pass
 
 
 def load_local_version_info():
     default_info = {
-        'version': '1.8.0',
+        'version': '1.8.1',
         'scheme': {'tiny': '+0.0.1', 'minor': '+0.1.0', 'major': '+1.0.0'},
         'changelog': [],
     }
@@ -235,7 +336,7 @@ def load_local_version_info():
             with open(VERSION_FILE, 'r', encoding='utf-8') as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                ver = str(data.get('version') or '1.8.0').lstrip('vV').strip() or '1.8.0'
+                ver = str(data.get('version') or '1.8.1').lstrip('vV').strip() or '1.8.1'
                 scheme = data.get('scheme') if isinstance(data.get('scheme'), dict) else default_info['scheme']
                 changelog = data.get('changelog') if isinstance(data.get('changelog'), list) else []
                 return {'version': ver, 'scheme': scheme, 'changelog': changelog}
@@ -1615,6 +1716,7 @@ def probe_hardware_encoders():
         with hw_lock:
             hw_support['gpuName'] = gpu_name
             hw_support['probed'] = True
+        print('NVENC probe skipped (FFmpeg missing) | gpu={}'.format(gpu_name or 'none'), flush=True)
         return
 
     results = {'h264_nvenc': False, 'hevc_nvenc': False}
@@ -1634,6 +1736,12 @@ def probe_hardware_encoders():
         hw_support['hevc_nvenc'] = results['hevc_nvenc']
         hw_support['gpuName'] = gpu_name
         hw_support['probed'] = True
+    print(
+        'NVENC probe complete: h264_nvenc={} | hevc_nvenc={} | gpu={}'.format(
+            results['h264_nvenc'], results['hevc_nvenc'], gpu_name or 'none'
+        ),
+        flush=True,
+    )
 
 
 def get_hw_support_snapshot():
@@ -8359,6 +8467,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         self.send_header('Expires', '0')
 
     def send_json(self, status_code, payload, head_only=False):
+        if status_code >= 500:
+            sys.stderr.write('HTTP {} {} {} -> {}\n'.format(
+                getattr(self, 'command', '?'), getattr(self, 'path', '?'), status_code, str(payload)[:300]
+            ))
         body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
         try:
             self.send_response(status_code)
@@ -8372,6 +8484,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 raise
 
     def send_text(self, status_code, text, content_type='text/plain; charset=utf-8', head_only=False):
+        if status_code >= 500:
+            sys.stderr.write('HTTP {} {} {} -> {}\n'.format(
+                getattr(self, 'command', '?'), getattr(self, 'path', '?'), status_code, str(text)[:300]
+            ))
         body = text.encode('utf-8') if isinstance(text, str) else bytes(text)
         try:
             self.send_response(status_code)
@@ -12261,7 +12377,19 @@ class GCutHTTPServer(ThreadingHTTPServer):
         _, exc, _ = sys.exc_info()
         if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
             return
-        super().handle_error(request, client_address)
+        tb_txt = traceback.format_exc()
+        sys.stderr.write('Request error from {}:\n{}\n'.format(client_address, tb_txt))
+
+
+class GCutHTTPServerIPv6(GCutHTTPServer):
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        try:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        except OSError:
+            pass
+        super().server_bind()
 
 
 def init_runtime():
@@ -12270,13 +12398,41 @@ def init_runtime():
     threading.Thread(target=probe_hardware_encoders, daemon=True).start()
 
 
+def _open_browser_when_ready(url):
+    try:
+        if sys.platform == 'win32' and hasattr(os, 'startfile'):
+            os.startfile(url)
+        else:
+            webbrowser.open(url)
+        print('Opened browser: {}'.format(url), flush=True)
+    except Exception as exc:
+        sys.stderr.write('Failed to open browser {}: {}\n'.format(url, exc))
+
+
 def main():
+    setup_file_logging()
+    ver_info = load_local_version_info()
+    print('gCut-W v{} (Windows x64 + NVIDIA) starting...'.format(ver_info['version']), flush=True)
+    print('Python: {} ({})'.format(sys.executable, sys.version.splitlines()[0]), flush=True)
+    print('App dir: {}'.format(APP_DIR), flush=True)
+    print('Log file: {}'.format(LOG_FILE), flush=True)
+
     init_runtime()
     host = os.environ.get('GCUT_HOST', '127.0.0.1')
     server = GCutHTTPServer((host, PORT), GCutRequestHandler)
+    ipv6_server = None
+    if host in ('127.0.0.1', 'localhost') and getattr(socket, 'has_ipv6', False):
+        try:
+            ipv6_server = GCutHTTPServerIPv6(('::1', PORT), GCutRequestHandler)
+            threading.Thread(target=ipv6_server.serve_forever, name='ipv6-http', daemon=True).start()
+            print('Bound IPv6 loopback [::1]:{}'.format(PORT), flush=True)
+        except OSError as exc:
+            print('IPv6 loopback [::1]:{} skipped ({})'.format(PORT, exc), flush=True)
 
     def handle_signal(_signum, _frame):
         threading.Thread(target=server.shutdown, daemon=True).start()
+        if ipv6_server is not None:
+            threading.Thread(target=ipv6_server.shutdown, daemon=True).start()
 
     for sig_name in ('SIGINT', 'SIGTERM'):
         sig = getattr(signal, sig_name, None)
@@ -12286,14 +12442,29 @@ def main():
             except Exception:
                 pass
 
-    print('gCut-W (Windows x64 + NVIDIA) running at http://localhost:{}'.format(PORT), flush=True)
+    print('gCut-W (Windows x64 + NVIDIA) running at http://localhost:{} (IPv4 http://127.0.0.1:{})'.format(PORT, PORT), flush=True)
     print('Projects workspace: {}'.format(PROJECTS_ROOT), flush=True)
     print('FFmpeg: {} | FFprobe: {}'.format(ffmpeg_path or 'MISSING', ffprobe_path or 'MISSING'), flush=True)
+
+    if os.environ.get('GCUT_OPEN_BROWSER') == '1' and os.environ.get('GCUT_NO_OPEN') != '1':
+        t = threading.Timer(0.25, _open_browser_when_ready, args=('http://localhost:{}'.format(PORT),))
+        t.daemon = True
+        t.start()
 
     try:
         server.serve_forever()
     finally:
+        if ipv6_server is not None:
+            try:
+                ipv6_server.shutdown()
+            except Exception:
+                pass
+            try:
+                ipv6_server.server_close()
+            except Exception:
+                pass
         server.server_close()
+        print('gCut-W server stopped cleanly.', flush=True)
 
 
 if __name__ == '__main__':

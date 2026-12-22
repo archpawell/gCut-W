@@ -24,7 +24,8 @@ A lightweight, local-first video montage web application built specifically for 
 Double-click **`start.bat`** in Windows Explorer (or run `.\start.bat` in PowerShell / Command Prompt):
 - Cleanly stops any previous `gCut-W` server listening on `localhost:3456`.
 - Launches the zero-dependency `server.py` backend with a verified Python 3.9+ interpreter.
-- Opens `http://localhost:3456` automatically in your default browser.
+- Opens `http://localhost:3456` automatically in your default browser (binds both IPv4 `127.0.0.1` and IPv6 `[::1]` loopback for instant startup on Windows 11).
+- Writes detailed startup and runtime diagnostics to **`gCut-w.log`** right inside the `gCut-W` folder for troubleshooting.
 
 ## Isolated Multi-Project Workspace
 

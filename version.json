@@ -1,11 +1,22 @@
 {
-  "version": "1.8.0",
+  "version": "1.8.1",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.8.1",
+      "type": "tiny",
+      "date": "2026-12-22",
+      "title": "Launcher Diagnostics Log (gCut-w.log) & Dual-Stack IPv4/IPv6 Startup Fix",
+      "changes": [
+        "Added automatic gCut-w.log diagnostic logging in the gCut-W source directory capturing launcher steps, Python discovery, server startup, NVENC probe results, HTTP 5xx errors, and runtime tracebacks",
+        "Added dual-stack IPv4 (127.0.0.1) + IPv6 (::1) loopback binding in server.py to eliminate the ~2-second Windows 11 localhost IPv6 fallback delay",
+        "Replaced start.bat's hidden PowerShell HTTP polling loop (which timed out at 2s on Windows IPv6 localhost) with native browser auto-open immediately after server.py binds its sockets"
+      ]
+    },
     {
       "version": "1.8.0",
       "type": "minor",

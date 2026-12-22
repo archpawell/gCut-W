@@ -60,7 +60,8 @@ Double-click **`start.bat`** inside the `gCut-W` folder (or run `.\start.bat` fr
 - Stops any stale server instance on port `3456` (configurable via `PORT` environment variable).
 - Prepends `local_tools\bin` and `bin` to `PATH`.
 - Starts `server.py` with a verified Python 3.9+ interpreter.
-- Opens `http://localhost:3456` automatically (set `GCUT_NO_OPEN=1` to run headless).
+- Opens `http://localhost:3456` automatically once both IPv4 (`127.0.0.1`) and IPv6 (`[::1]`) loopback listeners are bound (set `GCUT_NO_OPEN=1` to run headless).
+- Writes launcher steps, Python detection, NVENC probe results, and runtime errors to **`gCut-w.log`** inside the `gCut-W` source folder.
 
 ---
 
