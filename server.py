@@ -333,7 +333,7 @@ def setup_file_logging():
 
 def load_local_version_info():
     default_info = {
-        'version': '1.9.3',
+        'version': '1.9.4',
         'scheme': {'tiny': '+0.0.1', 'minor': '+0.1.0', 'major': '+1.0.0'},
         'changelog': [],
     }
@@ -342,7 +342,7 @@ def load_local_version_info():
             with open(VERSION_FILE, 'r', encoding='utf-8') as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                ver = str(data.get('version') or '1.9.3').lstrip('vV').strip() or '1.9.3'
+                ver = str(data.get('version') or '1.9.4').lstrip('vV').strip() or '1.9.4'
                 scheme = data.get('scheme') if isinstance(data.get('scheme'), dict) else default_info['scheme']
                 changelog = data.get('changelog') if isinstance(data.get('changelog'), list) else []
                 return {'version': ver, 'scheme': scheme, 'changelog': changelog}
@@ -10154,7 +10154,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             os.chmod(backup_dir, 0o700)
         except Exception:
             pass
-        essential_assets = ['LOGO_W.jpg', 'LOGO_B.jpg', 'magnet.png']
+        essential_assets = ['LOGO_W.png', 'LOGO_B.png', 'magnet.png']
         update_log_path = os.path.join(MONTAGE_ROOT, 'update.log')
         try:
             git_bin = self._find_git_binary()
