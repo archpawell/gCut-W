@@ -337,7 +337,7 @@ def setup_file_logging():
 
 def load_local_version_info():
     default_info = {
-        'version': '1.12.3',
+        'version': '1.12.4',
         'scheme': {'tiny': '+0.0.1', 'minor': '+0.1.0', 'major': '+1.0.0'},
         'changelog': [],
     }
@@ -346,7 +346,7 @@ def load_local_version_info():
             with open(VERSION_FILE, 'r', encoding='utf-8') as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                ver = str(data.get('version') or '1.12.3').lstrip('vV').strip() or '1.12.3'
+                ver = str(data.get('version') or '1.12.4').lstrip('vV').strip() or '1.12.4'
                 scheme = data.get('scheme') if isinstance(data.get('scheme'), dict) else default_info['scheme']
                 changelog = data.get('changelog') if isinstance(data.get('changelog'), list) else []
                 return {'version': ver, 'scheme': scheme, 'changelog': changelog}
@@ -839,15 +839,23 @@ def _resolve_vst3_pe_binary(vst3_path):
         return vst3_path
     if not os.path.isdir(vst3_path):
         return None
-    for sub in ('x86_64-win', 'x86-win'):
+    for sub in ('x86_64-win', 'x64-win', 'x86-win'):
         cand_dir = os.path.join(vst3_path, 'Contents', sub)
         if os.path.isdir(cand_dir):
             try:
                 for entry in sorted(os.scandir(cand_dir), key=lambda e: e.name.lower()):
-                    if entry.is_file(follow_symlinks=True) and entry.name.lower().endswith('.vst3'):
+                    if entry.is_file(follow_symlinks=True) and entry.name.lower().endswith(('.vst3', '.dll')):
                         return entry.path
             except Exception:
                 pass
+    macos_dir = os.path.join(vst3_path, 'Contents', 'MacOS')
+    if os.path.isdir(macos_dir):
+        try:
+            for entry in sorted(os.scandir(macos_dir), key=lambda e: e.name.lower()):
+                if entry.is_file(follow_symlinks=True):
+                    return entry.path
+        except Exception:
+            pass
     return None
 
 
@@ -958,18 +966,34 @@ def _get_default_windows_vst3_dir():
     return os.path.join(get_home_dir(), '.vst3')
 
 
-def _list_vst3_items(target_path):
+def _list_vst3_items(target_path, max_depth=4):
     items = []
-    if os.path.exists(target_path) and target_path.lower().endswith('.vst3'):
-        if os.path.isfile(target_path) or os.path.isdir(target_path):
-            return [target_path]
-    if os.path.isdir(target_path):
+    if not target_path or not os.path.exists(target_path):
+        return items
+    if target_path.lower().endswith('.vst3') and (os.path.isfile(target_path) or os.path.isdir(target_path)):
+        return [target_path]
+    if not os.path.isdir(target_path):
+        return items
+
+    def _walk(curr_dir, depth):
+        if depth > max_depth:
+            return
         try:
-            for entry in sorted(os.scandir(target_path), key=lambda e: e.name.lower()):
-                if entry.name.lower().endswith('.vst3') and (entry.is_dir(follow_symlinks=True) or entry.is_file(follow_symlinks=True)):
-                    items.append(entry.path)
+            entries = sorted(os.scandir(curr_dir), key=lambda e: e.name.lower())
         except Exception:
-            pass
+            return
+        for entry in entries:
+            low = entry.name.lower()
+            try:
+                if low.endswith('.vst3'):
+                    if entry.is_dir(follow_symlinks=True) or entry.is_file(follow_symlinks=True):
+                        items.append(entry.path)
+                elif entry.is_dir(follow_symlinks=False):
+                    _walk(entry.path, depth + 1)
+            except Exception:
+                pass
+
+    _walk(target_path, 0)
     return items
 
 
@@ -979,14 +1003,36 @@ def verify_tool_target(tool_id, target_path, host_hw=None):
         return {'verified': False, 'error': 'Registered path does not exist'}
 
     if tool_id == 'vst3_dir':
+        if os.path.isfile(target_path) and os.path.getsize(target_path) == 0:
+            return {
+                'verified': False,
+                'error': (
+                    'Empty .vst3 file (0 bytes). Windows .vst3 folder bundles cannot be dragged into a browser directly '
+                    "— click 'Browse Disk' to select the .vst3 folder, or drop a .zip archive."
+                ),
+            }
         bundles = _list_vst3_items(target_path)
         if not bundles:
-            return {'verified': False, 'error': 'No .vst3 plugin bundles or files found'}
+            return {
+                'verified': False,
+                'error': 'No .vst3 plugins found in this folder yet (optional — Master Audio Studio works with built-in DSP without VST3 plugins).',
+            }
 
         bundle_arches = []
         compatible_count = 0
-        for bpath in bundles[:60]:
+        for bpath in bundles[:120]:
+            if os.path.isfile(bpath):
+                try:
+                    if os.path.getsize(bpath) == 0:
+                        bundle_arches.append('empty')
+                        continue
+                except OSError:
+                    bundle_arches.append('unknown')
+                    continue
             ainfo = inspect_binary_arch(bpath)
+            if os.path.isdir(bpath) and ainfo.get('arch') == 'unknown':
+                bundle_arches.append('unknown')
+                continue
             aval = validate_arch_for_host(ainfo, host_hw, tool_id=tool_id)
             bundle_arches.append(ainfo['arch'])
             if aval['compatible']:
@@ -1000,15 +1046,19 @@ def verify_tool_target(tool_id, target_path, host_hw=None):
                 'error': 'Architecture mismatch: found {} .vst3 item(s), none compatible with Windows x64.'.format(len(bundles)),
             }
 
-        unique_arches = [a for a in dict.fromkeys(bundle_arches) if a and a != 'unknown']
+        unique_arches = [a for a in dict.fromkeys(bundle_arches) if a and a not in ('unknown', 'empty')]
         summary_arch = unique_arches[0] if len(unique_arches) == 1 else 'x86_64'
+        skipped = len(bundle_arches) - compatible_count
+        warn_msg = None
+        if skipped > 0:
+            warn_msg = 'Skipped {} incompatible/non-x64 .vst3 item(s).'.format(skipped)
         return {
             'verified': True,
             'arch': summary_arch,
             'rosettaWarning': False,
-            'warning': None,
-            'version': '{} .vst3 plugin{}'.format(len(bundles), '' if len(bundles) == 1 else 's'),
-            'bundleCount': len(bundles),
+            'warning': warn_msg,
+            'version': '{} .vst3 plugin{}'.format(compatible_count, '' if compatible_count == 1 else 's'),
+            'bundleCount': compatible_count,
         }
 
     arch_info = inspect_binary_arch(target_path)
@@ -1277,6 +1327,22 @@ def build_tool_registry_snapshot(run_live_verify=False):
         if isinstance(entry, dict) and entry.get('path'):
             e_copy = copy.deepcopy(entry)
             target_p = str(e_copy['path'])
+            if slot == 'vst3_dir' and not e_copy.get('verified'):
+                local_vst3 = os.path.join(get_local_tools_paths()['pluginsDir'], 'vst3')
+                if os.path.normcase(os.path.abspath(target_p)) == os.path.normcase(os.path.abspath(local_vst3)) and not _list_vst3_items(target_p):
+                    detected = _detect_default_tool_entry(slot, host_hw)
+                    out_tools[slot] = detected or {
+                        'tool': slot,
+                        'path': None,
+                        'source': None,
+                        'arch': None,
+                        'rosettaWarning': False,
+                        'warning': None,
+                        'version': None,
+                        'verified': False,
+                        'registeredAt': None,
+                    }
+                    continue
             if not os.path.exists(target_p):
                 e_copy['verified'] = False
                 e_copy['error'] = 'Registered path no longer exists on disk'
@@ -1555,6 +1621,10 @@ def _install_tool_artifact(tool_id, artifact_path, orig_filename='', extra_searc
 
     if tool_id == 'vst3_dir':
         leaf = os.path.basename(artifact_path.rstrip('/\\'))
+        if leaf.startswith('gcut_tool_') and orig_filename:
+            clean_orig = sanitize_filename_component(os.path.basename(orig_filename)).strip()
+            if clean_orig:
+                leaf = clean_orig
         dest_root = os.path.join(paths['pluginsDir'], 'vst3')
         os.makedirs(dest_root, exist_ok=True)
         dest = os.path.join(dest_root, leaf)
@@ -1704,11 +1774,39 @@ def process_tool_registration_source(tool_id, source_path, orig_filename=''):
             if tool_id == 'vst3_dir':
                 if not artifact:
                     return {'ok': False, 'status': 400, 'error': 'No .vst3 plugins found in archive.'}
-                last_rec = None
+                valid_candidates = []
+                skipped_arches = []
                 for bpath in artifact:
+                    if os.path.isfile(bpath):
+                        try:
+                            if os.path.getsize(bpath) == 0:
+                                skipped_arches.append('empty')
+                                continue
+                        except OSError:
+                            skipped_arches.append('unknown')
+                            continue
+                    ainfo = inspect_binary_arch(bpath)
+                    if os.path.isdir(bpath) and ainfo.get('arch') == 'unknown':
+                        skipped_arches.append('unknown')
+                        continue
+                    aval = validate_arch_for_host(ainfo, host_hw, tool_id=tool_id)
+                    if not aval['compatible']:
+                        skipped_arches.append(ainfo.get('arch') or 'incompatible')
+                        continue
+                    valid_candidates.append(bpath)
+                if not valid_candidates:
+                    first_bad = skipped_arches[0] if skipped_arches else 'unknown'
+                    return {
+                        'ok': False,
+                        'status': 400,
+                        'archMismatch': True,
+                        'detectedArch': first_bad,
+                        'hostHardware': host_hw,
+                        'error': 'Architecture mismatch: found {} .vst3 item(s) in archive, none compatible with Windows x64.'.format(len(artifact)),
+                    }
+                last_rec = None
+                for bpath in valid_candidates:
                     rec, ver = _register_and_verify_single_tool(tool_id, bpath, orig_filename=os.path.basename(bpath))
-                    if not rec and ver.get('archMismatch'):
-                        return {'ok': False, 'status': 400, 'error': ver.get('error'), 'archMismatch': True, 'detectedArch': ver.get('arch'), 'hostHardware': host_hw}
                     if rec:
                         last_rec = rec
                 if not last_rec:
@@ -1718,6 +1816,8 @@ def process_tool_registration_source(tool_id, source_path, orig_filename=''):
                 last_rec['path'] = plugin_root
                 last_rec['bundleCount'] = ver_dir.get('bundleCount', 1)
                 last_rec['version'] = ver_dir.get('version')
+                if skipped_arches:
+                    last_rec['warning'] = 'Skipped {} incompatible/non-x64 .vst3 item(s) from archive.'.format(len(skipped_arches))
                 reg = load_tool_registry()
                 reg.setdefault('tools', {})[tool_id] = last_rec
                 save_tool_registry_atomic(reg)
@@ -1754,6 +1854,16 @@ def process_tool_registration_source(tool_id, source_path, orig_filename=''):
                     reg.setdefault('tools', {})[tool_id] = rec
                     save_tool_registry_atomic(reg)
                     return {'ok': True, 'entry': rec, 'hostHardware': host_hw, 'registry': build_tool_registry_snapshot()}
+                if low.endswith(('.exe', '.msi')):
+                    return {
+                        'ok': False,
+                        'status': 400,
+                        'error': (
+                            'This is a Windows installer (.exe/.msi), not a .vst3 plugin. '
+                            'Run the installer first (it installs into C:\\Program Files\\Common Files\\VST3), '
+                            "then click 'Re-verify' or 'Browse Disk' in gCut-W."
+                        ),
+                    }
                 return {'ok': False, 'status': 400, 'error': 'Select a .vst3 plugin, VST3 folder, or archive for vst3_dir.'}
             rec, ver = _register_and_verify_single_tool(tool_id, source_path, orig_filename=clean_name)
             if not rec:
@@ -11194,6 +11304,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             for slot in targets:
                 cur = reg_tools.get(slot)
                 cand_path = str(cur.get('path')) if isinstance(cur, dict) and cur.get('path') else None
+                if slot == 'vst3_dir' and cand_path:
+                    local_vst3 = os.path.join(paths['pluginsDir'], 'vst3')
+                    if os.path.normcase(os.path.abspath(cand_path)) == os.path.normcase(os.path.abspath(local_vst3)) and not _list_vst3_items(cand_path):
+                        cand_path = None
                 if not cand_path or not os.path.exists(cand_path):
                     # Also discover manually placed files in ./local_tools/ via terminal command
                     if slot in ('ffmpeg', 'ffprobe'):
@@ -11213,7 +11327,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                             cand_path = det.get('path') if det else None
                     elif slot == 'vst3_dir':
                         sub = os.path.join(paths['pluginsDir'], 'vst3')
-                        if os.path.isdir(sub):
+                        if os.path.isdir(sub) and _list_vst3_items(sub):
                             cand_path = sub
                         else:
                             det = _detect_default_tool_entry(slot, host_hw)

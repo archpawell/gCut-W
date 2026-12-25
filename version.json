@@ -1,11 +1,24 @@
 {
-  "version": "1.12.3",
+  "version": "1.12.4",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.12.4",
+      "type": "tiny",
+      "date": "2026-12-25",
+      "title": "Fix Windows VST3 Plugin Discovery, Archives, Folder Drag Guidance & Empty Status",
+      "changes": [
+        "Updated VST3 scanning to search vendor subfolders recursively (e.g. C:\\Program Files\\Common Files\\VST3\\Vendor\\Plugin.vst3) and recognize Contents/x86_64-win, x64-win, x86-win, and Contents/MacOS binaries for accurate architecture checks",
+        "Fixed multi-platform and 32+64-bit VST3 archives so macOS/Linux/32-bit plugins are skipped cleanly instead of aborting installation of valid Windows x64 .vst3 plugins",
+        "Fixed single-file .vst3 uploads keeping their original filename instead of the temporary upload prefix",
+        "Added clear guidance when dropping a .vst3 folder bundle (0-byte stub) into the browser or selecting a Windows .exe/.msi plugin installer",
+        "Cleared false red Verification Error status on empty local_tools\\plugins\\vst3 folders during startup and Re-verify All Tools"
+      ]
+    },
     {
       "version": "1.12.3",
       "type": "tiny",

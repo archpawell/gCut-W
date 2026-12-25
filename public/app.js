@@ -17043,11 +17043,11 @@
 
     if (wantPlugins) {
       lines.push(
-        '# --- 6. Windows VST3 Plugins Folder ---',
+        '# --- 6. Windows VST3 Plugins Folder (Optional) ---',
         '$LocalVst3 = Join-Path $LocalToolsDir "plugins\\vst3"',
         'New-Item -ItemType Directory -Force -Path $LocalVst3 | Out-Null',
-        'Write-Host "Local VST3 folder ready: $LocalVst3" -ForegroundColor Green',
-        'if (Test-Path "C:\\Program Files\\Common Files\\VST3") { Write-Host "System VST3 folder detected: C:\\Program Files\\Common Files\\VST3" -ForegroundColor Green }',
+        'Write-Host "Optional local VST3 folder ready: $LocalVst3 (built-in Master Audio DSP works without VST3)" -ForegroundColor Green',
+        'if (Test-Path "C:\\Program Files\\Common Files\\VST3") { Write-Host "System VST3 folder detected: C:\\Program Files\\Common Files\\VST3 (third-party .vst3 plugins are installed separately)" -ForegroundColor Green }',
         ''
       );
     }
@@ -17168,7 +17168,7 @@
         title: 'VST3 Plugins Folder',
         required: false,
         accept: '.vst3,.zip,.7z',
-        hint: 'Optional: Drop Windows x64 .vst3 plugins or select C:\\Program Files\\Common Files\\VST3.',
+        hint: 'Optional (Master Audio built-in DSP works without VST3): drop a .zip/.7z or single-file .vst3, or click Browse Disk to select a .vst3 folder bundle or C:\\Program Files\\Common Files\\VST3.',
       },
     ];
   }
@@ -17312,7 +17312,7 @@
         ${entry.error ? `<div class="tool-error-line">${escapeHtml(entry.error)}</div>` : ''}
         <div class="tool-dropzone" tabindex="0">
           <span class="material-symbols-rounded">upload_file</span>
-          <span>Drop archive (.zip/.7z), .exe/.cmd, or .vst3 here — or click to pick</span>
+          <span>${meta.id === 'vst3_dir' ? 'Drop .zip/.7z archive or single-file .vst3 — for .vst3 folders click Browse Disk' : 'Drop archive (.zip/.7z), .exe/.cmd, or .vst3 here — or click to pick'}</span>
           <input type="file" hidden />
         </div>
         <div class="tool-slot-actions">
@@ -17348,7 +17348,13 @@
       dz.addEventListener('drop', (e) => {
         e.preventDefault();
         dz.classList.remove('drag-over');
+        const dtItem = e.dataTransfer?.items?.[0];
+        const entry = dtItem && typeof dtItem.webkitGetAsEntry === 'function' ? dtItem.webkitGetAsEntry() : null;
         const f = e.dataTransfer?.files?.[0];
+        if (meta.id === 'vst3_dir' && (entry?.isDirectory || (f && f.size === 0 && f.name.toLowerCase().endsWith('.vst3')))) {
+          showToast("Windows .vst3 folder bundles can't be dragged into a browser directly — click 'Browse Disk' on this card to select the .vst3 folder (or zip it first).", 'warn');
+          return;
+        }
         if (f) {
           showToolFallbackCommand(meta.id, f.name);
           uploadToolFileForSlot(meta.id, f);
