@@ -12,9 +12,19 @@
     rel="stylesheet"
   />
   <link rel="preload" as="font" type="font/woff2" href="/fonts/material-symbols-rounded.woff2?v=20261222f" crossorigin />
-  <link rel="stylesheet" href="/styles.css?v=20261224a" />
+  <link rel="stylesheet" href="/styles.css?v=20261225d" />
 </head>
 <body>
+  <!-- Startup Loading Splash (#8) -->
+  <div id="appStartupSplash" class="app-startup-splash" role="status" aria-live="polite" aria-label="Loading gCut">
+    <picture class="gcut-loader gcut-loader-lg" aria-hidden="true">
+      <source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" />
+      <img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" />
+    </picture>
+    <div class="startup-splash-title">gCut</div>
+    <div class="startup-splash-sub">Loading workspace...</div>
+  </div>
+
   <!-- Missing FFmpeg Warning Banner -->
   <div id="ffmpegBanner" class="system-banner hidden" role="alert">
     <span class="material-symbols-rounded">warning</span>
@@ -30,7 +40,7 @@
           <img id="brandLogoImg" src="/LOGO_B.png?v=20261224a" alt="gCut-W" class="brand-logo" />
         </span>
         <span class="brand-title">gCut-W</span>
-        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.9.4</button>
+        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.12.2</button>
       </div>
       <div class="project-pill">
         <span id="activeProjectName" class="project-name-label">Loading...</span>
@@ -47,9 +57,19 @@
         <span id="saveStatusIcon" class="material-symbols-rounded save-icon">cloud_done</span>
       </div>
       <button id="interpStatusBadge" type="button" class="interp-badge hidden" title="Click to view 48 fps conversion queue" aria-label="48 fps conversion queue">
-        <span class="material-symbols-rounded interp-spin">autorenew</span>
+        <picture class="gcut-loader gcut-loader-xs" aria-hidden="true">
+          <source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" />
+          <img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" />
+        </picture>
         <span id="interpStatusText">48 fp 0%</span>
       </button>
+      <div id="reverseStatusBadge" class="interp-badge rev-badge hidden" role="status" aria-live="polite" title="Generating linked high-quality reversed video for smooth playback">
+        <picture class="gcut-loader gcut-loader-xs" aria-hidden="true">
+          <source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" />
+          <img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" />
+        </picture>
+        <span id="reverseStatusText">Reversing 0%</span>
+      </div>
     </div>
 
     <div class="toolbar-right">
@@ -107,6 +127,10 @@
             <span class="material-symbols-rounded">perm_media</span>
             <h2>Sources</h2>
             <span id="sourceCountPill" class="count-pill">0</span>
+            <button id="cleanProjectBtn" type="button" class="btn btn-outlined btn-xs sources-clean-btn" title="Clean unused sources, removed AI Morph bridges, stale cache &amp; exported videos">
+              <span class="material-symbols-rounded">layers_clear</span>
+              <span>Clean</span>
+            </button>
           </div>
           <div class="panel-actions">
             <button id="verifySourcesBtn" class="icon-btn icon-btn-sm" data-tooltip="Verify source files" aria-label="Verify source files">
@@ -114,7 +138,7 @@
             </button>
             <button id="addFromDiskBtn" class="btn btn-tonal btn-sm" title="Browse folders (Downloads, Drives)">
               <span class="material-symbols-rounded">add</span>
-              <span>Add from Disk</span>
+              <span>Add</span>
             </button>
           </div>
         </div>
@@ -167,7 +191,7 @@
         </div>
 
         <div id="sourcesList" class="sources-list">
-          <div class="empty-hint">No media in this project yet. Drop files from Explorer or click "+ Add from Disk".</div>
+          <div class="empty-hint">No media in this project yet. Drop files from Explorer or click "+ Add".</div>
         </div>
       </aside>
 
@@ -180,6 +204,8 @@
                 <div id="previewVideoLayer" class="preview-video-layer">
                   <video id="videoPlayerA" class="stage-video active" playsinline preload="auto"></video>
                   <video id="videoPlayerB" class="stage-video" playsinline preload="auto"></video>
+                  <canvas id="previewLutCanvas" class="stage-lut-canvas hidden"></canvas>
+                  <div id="previewClipVignetteOverlay" class="preview-clip-vignette-overlay"></div>
                   <canvas id="previewBridgeCanvas" class="stage-bridge-canvas hidden"></canvas>
                   <canvas id="previewTextUnderCanvas" class="preview-text-canvas preview-text-under-canvas hidden" width="1920" height="1080"></canvas>
                 </div>
@@ -260,66 +286,294 @@
                 <span class="material-symbols-rounded">tune</span>
                 <span class="cg-title">Color</span>
               </div>
-              <button id="cgResetAllBtn" type="button" class="btn btn-outlined btn-xs" title="Reset Exposure, Saturation, Contrast, Hue, Red, Green, Blue to 0" disabled>Reset</button>
+              <button id="cgResetAllBtn" type="button" class="btn btn-outlined btn-xs" title="Reset all color adjustments and LUT" disabled>Reset</button>
             </div>
             <div id="cgClipTargetLabel" class="cg-clip-target">No video clip</div>
 
-            <div class="cg-sliders">
-              <div class="cg-group">
-                <label class="cg-label" for="cgExposureSlider">Exposure</label>
-                <button type="button" class="cg-sign-btn" data-cg-field="exposure" data-cg-step="-1" title="Decrease Exposure by 1" aria-label="Decrease Exposure by 1" disabled>−</button>
-                <input id="cgExposureSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Exposure to 0" disabled />
-                <button type="button" class="cg-sign-btn" data-cg-field="exposure" data-cg-step="1" title="Increase Exposure by 1" aria-label="Increase Exposure by 1" disabled>+</button>
-                <span id="cgExposureVal" class="cg-val-badge"></span>
-              </div>
+            <div class="cg-actions-bar">
+              <button id="cgCopyBtn" type="button" class="btn btn-outlined btn-xs cg-action-btn" title="Copy Color Grade" disabled>
+                <span class="material-symbols-rounded">content_copy</span>
+                <span>Copy</span>
+              </button>
+              <button id="cgPasteBtn" type="button" class="btn btn-outlined btn-xs cg-action-btn" title="Paste Color Grade" disabled>
+                <span class="material-symbols-rounded">library_add</span>
+                <span>Paste</span>
+              </button>
+              <button id="cgAutoMatchBtn" type="button" class="btn btn-outlined btn-xs cg-action-btn" title="Auto-match color to adjacent clip" disabled>
+                <span class="material-symbols-rounded">auto_fix_high</span>
+                <span>Match</span>
+              </button>
+            </div>
 
-              <div class="cg-group">
-                <label class="cg-label" for="cgSaturationSlider">Saturation</label>
-                <button type="button" class="cg-sign-btn" data-cg-field="saturation" data-cg-step="-1" title="Decrease Saturation by 1" aria-label="Decrease Saturation by 1" disabled>−</button>
-                <input id="cgSaturationSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Saturation to 0" disabled />
-                <button type="button" class="cg-sign-btn" data-cg-field="saturation" data-cg-step="1" title="Increase Saturation by 1" aria-label="Increase Saturation by 1" disabled>+</button>
-                <span id="cgSaturationVal" class="cg-val-badge"></span>
-              </div>
+            <div class="cg-groups-scroll">
+              <!-- Group 1: Tone -->
+              <section class="cg-section open" data-cg-group="tone">
+                <div class="cg-section-header-row">
+                  <button type="button" class="cg-section-header" data-cg-group="tone" aria-expanded="true">
+                    <span class="material-symbols-rounded cg-section-chevron">chevron_right</span>
+                    <span class="cg-section-title">Tone</span>
+                    <span class="cg-section-dot hidden" data-cg-group-dot="tone" title="Group has active adjustments"></span>
+                  </button>
+                  <button type="button" class="cg-section-reset-btn hidden" data-cg-group-reset="tone" title="Reset Tone group" aria-label="Reset Tone group">
+                    <span class="material-symbols-rounded">restart_alt</span>
+                  </button>
+                </div>
+                <div class="cg-section-body">
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgExposureSlider">Exposure</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="exposure" data-cg-step="-1" title="Decrease Exposure by 1" aria-label="Decrease Exposure by 1" disabled>−</button>
+                    <input id="cgExposureSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Exposure to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="exposure" data-cg-step="1" title="Increase Exposure by 1" aria-label="Increase Exposure by 1" disabled>+</button>
+                    <span id="cgExposureVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgBrightnessSlider">Brightness</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="brightness" data-cg-step="-1" title="Decrease Brightness by 1" aria-label="Decrease Brightness by 1" disabled>−</button>
+                    <input id="cgBrightnessSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Brightness to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="brightness" data-cg-step="1" title="Increase Brightness by 1" aria-label="Increase Brightness by 1" disabled>+</button>
+                    <span id="cgBrightnessVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgContrastSlider">Contrast</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="contrast" data-cg-step="-1" title="Decrease Contrast by 1" aria-label="Decrease Contrast by 1" disabled>−</button>
+                    <input id="cgContrastSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Contrast to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="contrast" data-cg-step="1" title="Increase Contrast by 1" aria-label="Increase Contrast by 1" disabled>+</button>
+                    <span id="cgContrastVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgGammaSlider">Gamma</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="gamma" data-cg-step="-1" title="Decrease Gamma by 1" aria-label="Decrease Gamma by 1" disabled>−</button>
+                    <input id="cgGammaSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Gamma to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="gamma" data-cg-step="1" title="Increase Gamma by 1" aria-label="Increase Gamma by 1" disabled>+</button>
+                    <span id="cgGammaVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgHighlightsSlider">Highlights</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="highlights" data-cg-step="-1" title="Decrease Highlights by 1" aria-label="Decrease Highlights by 1" disabled>−</button>
+                    <input id="cgHighlightsSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Highlights to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="highlights" data-cg-step="1" title="Increase Highlights by 1" aria-label="Increase Highlights by 1" disabled>+</button>
+                    <span id="cgHighlightsVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgShadowsSlider">Shadows</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="shadows" data-cg-step="-1" title="Decrease Shadows by 1" aria-label="Decrease Shadows by 1" disabled>−</button>
+                    <input id="cgShadowsSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Shadows to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="shadows" data-cg-step="1" title="Increase Shadows by 1" aria-label="Increase Shadows by 1" disabled>+</button>
+                    <span id="cgShadowsVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgWhitesSlider">Whites</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="whites" data-cg-step="-1" title="Decrease Whites by 1" aria-label="Decrease Whites by 1" disabled>−</button>
+                    <input id="cgWhitesSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Whites to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="whites" data-cg-step="1" title="Increase Whites by 1" aria-label="Increase Whites by 1" disabled>+</button>
+                    <span id="cgWhitesVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgBlacksSlider">Blacks</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="blacks" data-cg-step="-1" title="Decrease Blacks by 1" aria-label="Decrease Blacks by 1" disabled>−</button>
+                    <input id="cgBlacksSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Blacks to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="blacks" data-cg-step="1" title="Increase Blacks by 1" aria-label="Increase Blacks by 1" disabled>+</button>
+                    <span id="cgBlacksVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgFadeSlider">Fade</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="fade" data-cg-step="-1" title="Decrease Fade by 1" aria-label="Decrease Fade by 1" disabled>−</button>
+                    <input id="cgFadeSlider" class="cg-slider" type="range" min="0" max="100" step="1" value="0" title="Double-click to reset Fade to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="fade" data-cg-step="1" title="Increase Fade by 1" aria-label="Increase Fade by 1" disabled>+</button>
+                    <span id="cgFadeVal" class="cg-val-badge"></span>
+                  </div>
+                </div>
+              </section>
 
-              <div class="cg-group">
-                <label class="cg-label" for="cgContrastSlider">Contrast</label>
-                <button type="button" class="cg-sign-btn" data-cg-field="contrast" data-cg-step="-1" title="Decrease Contrast by 1" aria-label="Decrease Contrast by 1" disabled>−</button>
-                <input id="cgContrastSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Contrast to 0" disabled />
-                <button type="button" class="cg-sign-btn" data-cg-field="contrast" data-cg-step="1" title="Increase Contrast by 1" aria-label="Increase Contrast by 1" disabled>+</button>
-                <span id="cgContrastVal" class="cg-val-badge"></span>
-              </div>
+              <!-- Group 2: Color & WB -->
+              <section class="cg-section open" data-cg-group="color">
+                <div class="cg-section-header-row">
+                  <button type="button" class="cg-section-header" data-cg-group="color" aria-expanded="true">
+                    <span class="material-symbols-rounded cg-section-chevron">chevron_right</span>
+                    <span class="cg-section-title">Color &amp; WB</span>
+                    <span class="cg-section-dot hidden" data-cg-group-dot="color" title="Group has active adjustments"></span>
+                  </button>
+                  <button type="button" class="cg-section-reset-btn hidden" data-cg-group-reset="color" title="Reset Color &amp; WB group" aria-label="Reset Color and White Balance group">
+                    <span class="material-symbols-rounded">restart_alt</span>
+                  </button>
+                </div>
+                <div class="cg-section-body">
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgTemperatureSlider">Temp</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="temperature" data-cg-step="-1" title="Decrease Temperature by 1" aria-label="Decrease Temperature by 1" disabled>−</button>
+                    <input id="cgTemperatureSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Temperature to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="temperature" data-cg-step="1" title="Increase Temperature by 1" aria-label="Increase Temperature by 1" disabled>+</button>
+                    <span id="cgTemperatureVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgTintSlider">Tint</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="tint" data-cg-step="-1" title="Decrease Tint by 1" aria-label="Decrease Tint by 1" disabled>−</button>
+                    <input id="cgTintSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Tint to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="tint" data-cg-step="1" title="Increase Tint by 1" aria-label="Increase Tint by 1" disabled>+</button>
+                    <span id="cgTintVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgSaturationSlider">Saturation</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="saturation" data-cg-step="-1" title="Decrease Saturation by 1" aria-label="Decrease Saturation by 1" disabled>−</button>
+                    <input id="cgSaturationSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Saturation to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="saturation" data-cg-step="1" title="Increase Saturation by 1" aria-label="Increase Saturation by 1" disabled>+</button>
+                    <span id="cgSaturationVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgVibranceSlider">Vibrance</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="vibrance" data-cg-step="-1" title="Decrease Vibrance by 1" aria-label="Decrease Vibrance by 1" disabled>−</button>
+                    <input id="cgVibranceSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Vibrance to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="vibrance" data-cg-step="1" title="Increase Vibrance by 1" aria-label="Increase Vibrance by 1" disabled>+</button>
+                    <span id="cgVibranceVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgHueSlider">Hue</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="hue" data-cg-step="-1" title="Decrease Hue by 1°" aria-label="Decrease Hue by 1 degree" disabled>−</button>
+                    <input id="cgHueSlider" class="cg-slider" type="range" min="-180" max="180" step="1" value="0" title="Double-click to reset Hue to 0°" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="hue" data-cg-step="1" title="Increase Hue by 1°" aria-label="Increase Hue by 1 degree" disabled>+</button>
+                    <span id="cgHueVal" class="cg-val-badge"></span>
+                  </div>
+                </div>
+              </section>
 
-              <div class="cg-group">
-                <label class="cg-label" for="cgHueSlider">Hue</label>
-                <button type="button" class="cg-sign-btn" data-cg-field="hue" data-cg-step="-1" title="Decrease Hue by 1°" aria-label="Decrease Hue by 1 degree" disabled>−</button>
-                <input id="cgHueSlider" class="cg-slider" type="range" min="-180" max="180" step="1" value="0" title="Double-click to reset Hue to 0°" disabled />
-                <button type="button" class="cg-sign-btn" data-cg-field="hue" data-cg-step="1" title="Increase Hue by 1°" aria-label="Increase Hue by 1 degree" disabled>+</button>
-                <span id="cgHueVal" class="cg-val-badge"></span>
-              </div>
+              <!-- Group 3: RGB Channels -->
+              <section class="cg-section" data-cg-group="rgb">
+                <div class="cg-section-header-row">
+                  <button type="button" class="cg-section-header" data-cg-group="rgb" aria-expanded="false">
+                    <span class="material-symbols-rounded cg-section-chevron">chevron_right</span>
+                    <span class="cg-section-title">RGB Channels</span>
+                    <span class="cg-section-dot hidden" data-cg-group-dot="rgb" title="Group has active adjustments"></span>
+                  </button>
+                  <button type="button" class="cg-section-reset-btn hidden" data-cg-group-reset="rgb" title="Reset RGB Channels group" aria-label="Reset RGB Channels group">
+                    <span class="material-symbols-rounded">restart_alt</span>
+                  </button>
+                </div>
+                <div class="cg-section-body">
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgRedSlider">Red</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="red" data-cg-step="-1" title="Decrease Red by 1" aria-label="Decrease Red by 1" disabled>−</button>
+                    <input id="cgRedSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Red to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="red" data-cg-step="1" title="Increase Red by 1" aria-label="Increase Red by 1" disabled>+</button>
+                    <span id="cgRedVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgGreenSlider">Green</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="green" data-cg-step="-1" title="Decrease Green by 1" aria-label="Decrease Green by 1" disabled>−</button>
+                    <input id="cgGreenSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Green to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="green" data-cg-step="1" title="Increase Green by 1" aria-label="Increase Green by 1" disabled>+</button>
+                    <span id="cgGreenVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgBlueSlider">Blue</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="blue" data-cg-step="-1" title="Decrease Blue by 1" aria-label="Decrease Blue by 1" disabled>−</button>
+                    <input id="cgBlueSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Blue to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="blue" data-cg-step="1" title="Increase Blue by 1" aria-label="Increase Blue by 1" disabled>+</button>
+                    <span id="cgBlueVal" class="cg-val-badge"></span>
+                  </div>
+                </div>
+              </section>
 
-              <div class="cg-group">
-                <label class="cg-label" for="cgRedSlider">Red</label>
-                <button type="button" class="cg-sign-btn" data-cg-field="red" data-cg-step="-1" title="Decrease Red by 1" aria-label="Decrease Red by 1" disabled>−</button>
-                <input id="cgRedSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Red to 0" disabled />
-                <button type="button" class="cg-sign-btn" data-cg-field="red" data-cg-step="1" title="Increase Red by 1" aria-label="Increase Red by 1" disabled>+</button>
-                <span id="cgRedVal" class="cg-val-badge"></span>
-              </div>
+              <!-- Group 4: Split Tone -->
+              <section class="cg-section" data-cg-group="split">
+                <div class="cg-section-header-row">
+                  <button type="button" class="cg-section-header" data-cg-group="split" aria-expanded="false">
+                    <span class="material-symbols-rounded cg-section-chevron">chevron_right</span>
+                    <span class="cg-section-title">Split Tone</span>
+                    <span class="cg-section-dot hidden" data-cg-group-dot="split" title="Group has active adjustments"></span>
+                  </button>
+                  <button type="button" class="cg-section-reset-btn hidden" data-cg-group-reset="split" title="Reset Split Tone group" aria-label="Reset Split Tone group">
+                    <span class="material-symbols-rounded">restart_alt</span>
+                  </button>
+                </div>
+                <div class="cg-section-body">
+                  <div class="cg-split-tabs" role="tablist" aria-label="Split Tone Range">
+                    <button type="button" class="cg-split-tab active" data-split-zone="shad" role="tab" aria-selected="true">
+                      <span>Shadows</span>
+                      <span class="cg-tab-dot hidden" data-split-dot="shad"></span>
+                    </button>
+                    <button type="button" class="cg-split-tab" data-split-zone="mid" role="tab" aria-selected="false">
+                      <span>Midtones</span>
+                      <span class="cg-tab-dot hidden" data-split-dot="mid"></span>
+                    </button>
+                    <button type="button" class="cg-split-tab" data-split-zone="high" role="tab" aria-selected="false">
+                      <span>Highlights</span>
+                      <span class="cg-tab-dot hidden" data-split-dot="high"></span>
+                    </button>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgSplitRSlider">Red</label>
+                    <button type="button" class="cg-sign-btn cg-split-sign-btn" data-cg-split-channel="R" data-cg-split-step="-1" title="Decrease Split Tone Red by 1" aria-label="Decrease Split Tone Red by 1" disabled>−</button>
+                    <input id="cgSplitRSlider" class="cg-slider" data-cg-split-channel="R" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Red to 0" disabled />
+                    <button type="button" class="cg-sign-btn cg-split-sign-btn" data-cg-split-channel="R" data-cg-split-step="1" title="Increase Split Tone Red by 1" aria-label="Increase Split Tone Red by 1" disabled>+</button>
+                    <span id="cgSplitRVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgSplitGSlider">Green</label>
+                    <button type="button" class="cg-sign-btn cg-split-sign-btn" data-cg-split-channel="G" data-cg-split-step="-1" title="Decrease Split Tone Green by 1" aria-label="Decrease Split Tone Green by 1" disabled>−</button>
+                    <input id="cgSplitGSlider" class="cg-slider" data-cg-split-channel="G" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Green to 0" disabled />
+                    <button type="button" class="cg-sign-btn cg-split-sign-btn" data-cg-split-channel="G" data-cg-split-step="1" title="Increase Split Tone Green by 1" aria-label="Increase Split Tone Green by 1" disabled>+</button>
+                    <span id="cgSplitGVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgSplitBSlider">Blue</label>
+                    <button type="button" class="cg-sign-btn cg-split-sign-btn" data-cg-split-channel="B" data-cg-split-step="-1" title="Decrease Split Tone Blue by 1" aria-label="Decrease Split Tone Blue by 1" disabled>−</button>
+                    <input id="cgSplitBSlider" class="cg-slider" data-cg-split-channel="B" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Blue to 0" disabled />
+                    <button type="button" class="cg-sign-btn cg-split-sign-btn" data-cg-split-channel="B" data-cg-split-step="1" title="Increase Split Tone Blue by 1" aria-label="Increase Split Tone Blue by 1" disabled>+</button>
+                    <span id="cgSplitBVal" class="cg-val-badge"></span>
+                  </div>
+                </div>
+              </section>
 
-              <div class="cg-group">
-                <label class="cg-label" for="cgGreenSlider">Green</label>
-                <button type="button" class="cg-sign-btn" data-cg-field="green" data-cg-step="-1" title="Decrease Green by 1" aria-label="Decrease Green by 1" disabled>−</button>
-                <input id="cgGreenSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Green to 0" disabled />
-                <button type="button" class="cg-sign-btn" data-cg-field="green" data-cg-step="1" title="Increase Green by 1" aria-label="Increase Green by 1" disabled>+</button>
-                <span id="cgGreenVal" class="cg-val-badge"></span>
-              </div>
-
-              <div class="cg-group">
-                <label class="cg-label" for="cgBlueSlider">Blue</label>
-                <button type="button" class="cg-sign-btn" data-cg-field="blue" data-cg-step="-1" title="Decrease Blue by 1" aria-label="Decrease Blue by 1" disabled>−</button>
-                <input id="cgBlueSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Blue to 0" disabled />
-                <button type="button" class="cg-sign-btn" data-cg-field="blue" data-cg-step="1" title="Increase Blue by 1" aria-label="Increase Blue by 1" disabled>+</button>
-                <span id="cgBlueVal" class="cg-val-badge"></span>
-              </div>
+              <!-- Group 5: Detail & LUT -->
+              <section class="cg-section" data-cg-group="detail">
+                <div class="cg-section-header-row">
+                  <button type="button" class="cg-section-header" data-cg-group="detail" aria-expanded="false">
+                    <span class="material-symbols-rounded cg-section-chevron">chevron_right</span>
+                    <span class="cg-section-title">Detail &amp; LUT</span>
+                    <span class="cg-section-dot hidden" data-cg-group-dot="detail" title="Group has active adjustments"></span>
+                  </button>
+                  <button type="button" class="cg-section-reset-btn hidden" data-cg-group-reset="detail" title="Reset Detail &amp; LUT group" aria-label="Reset Detail and LUT group">
+                    <span class="material-symbols-rounded">restart_alt</span>
+                  </button>
+                </div>
+                <div class="cg-section-body">
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgSharpenSlider">Sharpen</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="sharpen" data-cg-step="-1" title="Decrease Sharpen by 1" aria-label="Decrease Sharpen by 1" disabled>−</button>
+                    <input id="cgSharpenSlider" class="cg-slider" type="range" min="0" max="100" step="1" value="0" title="Double-click to reset Sharpen to 0" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="sharpen" data-cg-step="1" title="Increase Sharpen by 1" aria-label="Increase Sharpen by 1" disabled>+</button>
+                    <span id="cgSharpenVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-group">
+                    <label class="cg-label" for="cgVignetteSlider">Vignette</label>
+                    <button type="button" class="cg-sign-btn" data-cg-field="vignette" data-cg-step="-1" title="Decrease Vignette by 1" aria-label="Decrease Vignette by 1" disabled>−</button>
+                    <input id="cgVignetteSlider" class="cg-slider" type="range" min="-100" max="100" step="1" value="0" title="Double-click to reset Vignette to 0 (+ dark, − white)" disabled />
+                    <button type="button" class="cg-sign-btn" data-cg-field="vignette" data-cg-step="1" title="Increase Vignette by 1" aria-label="Increase Vignette by 1" disabled>+</button>
+                    <span id="cgVignetteVal" class="cg-val-badge"></span>
+                  </div>
+                  <div class="cg-lut-block">
+                    <div class="cg-lut-row">
+                      <select id="cgLutSelect" class="cg-lut-select" title="Select .cube 3D/1D LUT" disabled>
+                        <option value="">No LUT (.cube)</option>
+                      </select>
+                      <button id="cgLutUploadBtn" type="button" class="cg-lut-icon-btn" title="Upload .cube LUT file" aria-label="Upload .cube LUT file">
+                        <span class="material-symbols-rounded">upload_file</span>
+                      </button>
+                      <button id="cgLutDeleteBtn" type="button" class="cg-lut-icon-btn cg-lut-delete-btn" title="Delete selected .cube LUT" aria-label="Delete selected .cube LUT" disabled>
+                        <span class="material-symbols-rounded">delete</span>
+                      </button>
+                      <input id="cgLutFileInput" type="file" accept=".cube" class="hidden" />
+                    </div>
+                    <div id="cgLutIntensityRow" class="cg-group">
+                      <label class="cg-label" for="cgLutIntensitySlider">Strength</label>
+                      <button type="button" class="cg-sign-btn" data-cg-field="lutIntensity" data-cg-step="-1" title="Decrease LUT Strength by 1%" aria-label="Decrease LUT Strength by 1%" disabled>−</button>
+                      <input id="cgLutIntensitySlider" class="cg-slider" type="range" min="0" max="100" step="1" value="100" title="Double-click to reset LUT Strength to 100%" disabled />
+                      <button type="button" class="cg-sign-btn" data-cg-field="lutIntensity" data-cg-step="1" title="Increase LUT Strength by 1%" aria-label="Increase LUT Strength by 1%" disabled>+</button>
+                      <span id="cgLutIntensityVal" class="cg-val-badge"></span>
+                    </div>
+                  </div>
+                </div>
+              </section>
             </div>
           </aside>
 
@@ -790,6 +1044,19 @@
         </button>
       </div>
       <div class="modal-body">
+        <div id="projectsDiskSummaryBar" class="projects-disk-summary hidden" aria-label="Projects and disk storage summary">
+          <div class="projects-disk-summary-row">
+            <span class="projects-disk-summary-title">
+              <span class="material-symbols-rounded">hard_drive</span>
+              <span>Storage</span>
+            </span>
+            <span id="projectsDiskSummaryValues" class="projects-disk-summary-values">—</span>
+          </div>
+          <div class="projects-disk-bar-track" aria-hidden="true">
+            <div id="projectsDiskBarUsed" class="projects-disk-bar-used" style="width:0%"></div>
+            <div id="projectsDiskBarProjects" class="projects-disk-bar-projects" style="width:0%"></div>
+          </div>
+        </div>
         <form id="createProjectForm" class="create-project-form">
           <div class="create-project-row">
             <input
@@ -835,7 +1102,10 @@
           <span id="projectsZipHint" class="projects-zip-hint">Project ZIP bundles only in-use timeline assets &amp; edits (excludes rendered <code>exports/*.mp4</code>)</span>
         </div>
         <div id="projectZipStatus" class="png-status-bar hidden">
-          <div class="png-status-spinner"></div>
+          <picture class="gcut-loader gcut-loader-sm" aria-hidden="true">
+            <source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" />
+            <img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" />
+          </picture>
           <span id="projectZipStatusText">Importing project archive...</span>
         </div>
         <div class="projects-storage-note">
@@ -1014,7 +1284,13 @@
 
         <div id="exportProgressArea" class="export-progress hidden">
           <div class="progress-header">
-            <span id="exportStatusText">Rendering with FFmpeg...</span>
+            <span class="export-status-left">
+              <picture id="exportRenderingLoader" class="gcut-loader gcut-loader-md hidden" aria-hidden="true">
+                <source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" />
+                <img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" />
+              </picture>
+              <span id="exportStatusText">Rendering with FFmpeg...</span>
+            </span>
             <strong id="exportPercentText">0%</strong>
           </div>
           <div class="progress-track">
@@ -1577,7 +1853,13 @@
           <span>Make Separate Segment</span>
         </button>
       </div>
-      <span id="transitionAiMorphStatus" class="ai-morph-status"></span>
+      <div class="ai-morph-status-row">
+        <picture id="aiMorphMiniLoader" class="gcut-loader gcut-loader-xs hidden" aria-hidden="true">
+          <source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" />
+          <img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" />
+        </picture>
+        <span id="transitionAiMorphStatus" class="ai-morph-status"></span>
+      </div>
     </div>
   </div>
 
@@ -2246,7 +2528,13 @@
                 <div class="master-progress-track">
                   <div id="masterProgressFill" class="master-progress-fill" style="width:0%"></div>
                 </div>
-                <div id="masterStageText" class="master-stage-text">Select a song or project clip and click Run Mastering.</div>
+                <div class="master-stage-row">
+                  <picture id="masterRunningLoader" class="gcut-loader gcut-loader-md hidden" aria-hidden="true">
+                    <source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" />
+                    <img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" />
+                  </picture>
+                  <div id="masterStageText" class="master-stage-text">Select a song or project clip and click Run Mastering.</div>
+                </div>
               </div>
               <div id="masterWarningsList" class="master-warnings-list hidden"></div>
 
@@ -2345,7 +2633,10 @@
   <!-- Update & Restart Blocking Overlay -->
   <div id="updateOverlay" class="update-overlay hidden">
     <div class="update-overlay-card">
-      <div class="update-spinner"></div>
+      <picture class="gcut-loader gcut-loader-lg update-loader-emblem" aria-hidden="true">
+        <source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" />
+        <img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" />
+      </picture>
       <h3 id="updateOverlayTitle">Updating gCut-W and restarting...</h3>
       <p id="updateOverlaySub">Fetching latest changes from GitHub and waiting for server health check...</p>
     </div>
@@ -2359,9 +2650,25 @@
     <defs>
       <filter id="clip-rgb-filter-a" color-interpolation-filters="sRGB">
         <feColorMatrix id="clipRgbMatrixA" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0" />
+        <feComponentTransfer id="clipToneTransferA">
+          <feFuncR id="clipToneFuncRA" type="table" tableValues="0 1" />
+          <feFuncG id="clipToneFuncGA" type="table" tableValues="0 1" />
+          <feFuncB id="clipToneFuncBA" type="table" tableValues="0 1" />
+        </feComponentTransfer>
       </filter>
       <filter id="clip-rgb-filter-b" color-interpolation-filters="sRGB">
         <feColorMatrix id="clipRgbMatrixB" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0" />
+        <feComponentTransfer id="clipToneTransferB">
+          <feFuncR id="clipToneFuncRB" type="table" tableValues="0 1" />
+          <feFuncG id="clipToneFuncGB" type="table" tableValues="0 1" />
+          <feFuncB id="clipToneFuncBB" type="table" tableValues="0 1" />
+        </feComponentTransfer>
+      </filter>
+      <filter id="clip-sharpen-filter-a" color-interpolation-filters="sRGB">
+        <feConvolveMatrix id="clipSharpenMatrixA" order="3" preserveAlpha="true" kernelMatrix="0 0 0 0 1 0 0 0 0" />
+      </filter>
+      <filter id="clip-sharpen-filter-b" color-interpolation-filters="sRGB">
+        <feConvolveMatrix id="clipSharpenMatrixB" order="3" preserveAlpha="true" kernelMatrix="0 0 0 0 1 0 0 0 0" />
       </filter>
       <filter id="fx-chromatic-filter" x="-6%" y="-6%" width="112%" height="112%" color-interpolation-filters="sRGB">
         <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="rOnly" />
@@ -2459,7 +2766,97 @@
     </div>
   </div>
 
+  <!-- Cursor-Anchored LUT Delete Confirmation Popover -->
+  <div id="lutDeleteConfirmPopover" class="cursor-confirm-popover hidden" role="alertdialog" aria-labelledby="lutDeleteConfirmTitle">
+    <div class="cursor-confirm-header">
+      <span class="material-symbols-rounded cursor-confirm-icon">delete</span>
+      <strong id="lutDeleteConfirmTitle">Delete .cube LUT?</strong>
+    </div>
+    <div id="lutDeleteConfirmFile" class="cursor-confirm-file"></div>
+    <div id="lutDeleteConfirmDesc" class="cursor-confirm-desc">This removes the .cube file from your LUT library and clears it from clips using it.</div>
+    <div class="cursor-confirm-actions">
+      <button id="lutDeleteCancelBtn" type="button" class="btn btn-outlined btn-xs">Cancel</button>
+      <button id="lutDeleteConfirmBtn" type="button" class="btn btn-danger btn-xs">Delete</button>
+    </div>
+  </div>
+
+  <!-- Delete Project Confirmation Modal (Type "delete") -->
+  <div id="deleteProjectModal" class="modal-backdrop modal-backdrop-danger hidden" role="dialog" aria-modal="true" aria-labelledby="deleteProjectModalTitle">
+    <div class="modal-card danger-modal-card">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded danger-title-icon">warning</span>
+          <h3 id="deleteProjectModalTitle">Delete Project Permanently</h3>
+        </div>
+        <button id="closeDeleteProjectModalBtn" type="button" class="icon-btn icon-btn-sm" title="Cancel">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body danger-modal-body">
+        <div class="danger-summary-bar">
+          <strong id="deleteProjectTargetName" class="danger-target-name">Project</strong>
+          <span id="deleteProjectSummaryMeta" class="danger-summary-meta">Scanning project files...</span>
+        </div>
+        <div id="deleteProjectLinkedNote" class="danger-linked-note hidden"></div>
+        <div id="deleteProjectAssetsList" class="danger-assets-list"></div>
+        <div class="danger-confirm-box">
+          <label for="deleteProjectConfirmInput" class="danger-confirm-label">
+            Type <code>delete</code> below to permanently delete this project and all listed files:
+          </label>
+          <input id="deleteProjectConfirmInput" type="text" class="input-text danger-confirm-input" placeholder="Type delete" autocomplete="off" spellcheck="false" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelDeleteProjectBtn" type="button" class="btn btn-outlined">Cancel</button>
+        <button id="confirmDeleteProjectBtn" type="button" class="btn btn-danger" disabled>
+          <span class="material-symbols-rounded">delete</span>
+          <span>Delete Project</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clean Unused Project Files Modal (Type "clean") -->
+  <div id="cleanProjectModal" class="modal-backdrop modal-backdrop-danger hidden" role="dialog" aria-modal="true" aria-labelledby="cleanProjectModalTitle">
+    <div class="modal-card danger-modal-card">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded danger-title-icon">layers_clear</span>
+          <h3 id="cleanProjectModalTitle">Clean Unused Project Files</h3>
+        </div>
+        <button id="closeCleanProjectModalBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body danger-modal-body">
+        <div class="danger-summary-bar">
+          <strong>Unused &amp; Exported Files</strong>
+          <span id="cleanProjectSummaryMeta" class="danger-summary-meta">Scanning unused assets...</span>
+        </div>
+        <div id="cleanProjectKeepHint" class="clean-keep-hint hidden">Check <strong>Keep</strong> on any file you do not want removed. <code>.png</code> (titles) and <code>.json</code> files are always preserved.</div>
+        <div id="cleanProjectEmptyState" class="danger-empty-state hidden">
+          <span class="material-symbols-rounded">verified</span>
+          <span>Everything in this project is in use — no unused sources, removed AI Morph bridges, stale cache, or exported videos found.</span>
+        </div>
+        <div id="cleanProjectAssetsList" class="danger-assets-list"></div>
+        <div id="cleanProjectConfirmBlock" class="danger-confirm-box hidden">
+          <label for="cleanProjectConfirmInput" class="danger-confirm-label">
+            Type <code>clean</code> below to permanently delete these unused files:
+          </label>
+          <input id="cleanProjectConfirmInput" type="text" class="input-text danger-confirm-input" placeholder="Type clean" autocomplete="off" spellcheck="false" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelCleanProjectBtn" type="button" class="btn btn-outlined">Cancel</button>
+        <button id="confirmCleanProjectBtn" type="button" class="btn btn-danger" disabled>
+          <span class="material-symbols-rounded">layers_clear</span>
+          <span>Clean Files</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <script src="/text-renderer.js?v=20261224a"></script>
-  <script src="/app.js?v=20261224a"></script>
+  <script src="/app.js?v=20261225d"></script>
 </body>
 </html>
