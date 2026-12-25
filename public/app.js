@@ -16813,16 +16813,21 @@
     const low = leaf.toLowerCase();
     const targetBinName = safeToolId === 'ffmpeg' || safeToolId === 'ffprobe'
       ? `${safeToolId}.exe`
-      : leaf.replace(/\.(zip|7z|tar\.gz|tgz|tar\.xz|tar\.bz2|tar)$/i, '') || safeToolId;
+      : safeToolId === 'rife'
+        ? 'rife-ncnn-vulkan.exe'
+        : leaf.replace(/\.(zip|7z|tar\.gz|tgz|tar\.xz|tar\.bz2|tar)$/i, '') || safeToolId;
     const binFileQ = psSingleQuote(`${binDir}\\${targetBinName}`);
     const vst3FileQ = psSingleQuote(`${vst3Dir}\\${leaf}`);
     const header = `# Windows x64 PowerShell manual install for ${safeToolId} - click "Re-verify Tool" in gCut-W afterward`;
+    const rifeExtraCopy = safeToolId === 'rife'
+      ? `\nGet-ChildItem -Path $tmp -Recurse -Filter *.dll | Copy-Item -Destination ${binDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Directory -Filter "rife-*" | Where-Object { (Get-ChildItem $_.FullName -Filter *.param -File -ErrorAction SilentlyContinue) -and (Get-ChildItem $_.FullName -Filter *.bin -File -ErrorAction SilentlyContinue) } | ForEach-Object { Copy-Item $_.FullName (Join-Path ${binDirQ} $_.Name) -Recurse -Force }`
+      : '';
 
     if (low.endsWith('.zip')) {
-      return `${header}\nNew-Item -ItemType Directory -Force -Path ${binDirQ}, ${vst3DirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\nExpand-Archive -LiteralPath ${srcExpr} -DestinationPath $tmp -Force\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${binDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Filter *.vst3 | Copy-Item -Destination ${vst3DirQ} -Recurse -Force\nRemove-Item -Recurse -Force $tmp`;
+      return `${header}\nNew-Item -ItemType Directory -Force -Path ${binDirQ}, ${vst3DirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\nExpand-Archive -LiteralPath ${srcExpr} -DestinationPath $tmp -Force\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${binDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Filter *.vst3 | Copy-Item -Destination ${vst3DirQ} -Recurse -Force${rifeExtraCopy}\nRemove-Item -Recurse -Force $tmp`;
     }
     if (low.endsWith('.7z')) {
-      return `${header}\nNew-Item -ItemType Directory -Force -Path ${binDirQ}, ${vst3DirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\n7z x -y "-o$tmp" ${srcExpr}\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${binDirQ} -Force\nRemove-Item -Recurse -Force $tmp`;
+      return `${header}\nNew-Item -ItemType Directory -Force -Path ${binDirQ}, ${vst3DirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\n7z x -y "-o$tmp" ${srcExpr}\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${binDirQ} -Force${rifeExtraCopy}\nRemove-Item -Recurse -Force $tmp`;
     }
     if (/\.(tar\.gz|tgz|tar\.xz|tar\.bz2|tar)$/i.test(low)) {
       return `${header}\nNew-Item -ItemType Directory -Force -Path ${binDirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\nNew-Item -ItemType Directory -Force -Path $tmp | Out-Null\ntar -xf ${srcExpr} -C $tmp\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${binDirQ} -Force\nRemove-Item -Recurse -Force $tmp`;
@@ -17134,6 +17139,13 @@
         required: true,
         accept: '.exe,.zip,.7z,.tar,.gz,.tgz,.xz,*',
         hint: 'Matching Windows x64 ffprobe.exe binary (auto-registered if bundled inside the same FFmpeg archive).',
+      },
+      {
+        id: 'rife',
+        title: 'RIFE AI (rife-ncnn-vulkan.exe)',
+        required: false,
+        accept: '.exe,.zip,.7z,.tar,.gz,.tgz,.xz,*',
+        hint: 'Optional (Vulkan GPU 48 fps & AI Morph): drop the full nihui Windows .zip (auto-installs rife-ncnn-vulkan.exe, companion .dlls, and rife-v4.6 models) or select rife-ncnn-vulkan.exe directly.',
       },
       {
         id: 'demucs',

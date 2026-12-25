@@ -111,7 +111,7 @@ ZIP_STORED_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.m4a', '.mp3', '.jpg', '.jpeg'
 APP_NAME = 'gCut-W'
 GITHUB_REPO_URL = 'https://github.com/archpawell/gCut-W.git'
 REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/archpawell/gCut-W/main/version.json'
-TOOL_SLOTS = ('ffmpeg', 'ffprobe', 'demucs', 'matchering', 'vst3_dir')
+TOOL_SLOTS = ('ffmpeg', 'ffprobe', 'rife', 'demucs', 'matchering', 'vst3_dir')
 TOOL_ARCHIVE_EXTS = {'.zip', '.7z', '.tar', '.gz', '.tgz', '.xz', '.bz2'}
 WIN_NO_WINDOW_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000) if sys.platform == 'win32' else 0
 WIN_DETACHED_FLAGS = (
@@ -337,7 +337,7 @@ def setup_file_logging():
 
 def load_local_version_info():
     default_info = {
-        'version': '1.12.2',
+        'version': '1.12.3',
         'scheme': {'tiny': '+0.0.1', 'minor': '+0.1.0', 'major': '+1.0.0'},
         'changelog': [],
     }
@@ -346,7 +346,7 @@ def load_local_version_info():
             with open(VERSION_FILE, 'r', encoding='utf-8') as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                ver = str(data.get('version') or '1.12.2').lstrip('vV').strip() or '1.12.2'
+                ver = str(data.get('version') or '1.12.3').lstrip('vV').strip() or '1.12.3'
                 scheme = data.get('scheme') if isinstance(data.get('scheme'), dict) else default_info['scheme']
                 changelog = data.get('changelog') if isinstance(data.get('changelog'), list) else []
                 return {'version': ver, 'scheme': scheme, 'changelog': changelog}
@@ -1024,8 +1024,29 @@ def verify_tool_target(tool_id, target_path, host_hw=None):
     if not os.path.isfile(target_path):
         return {'verified': False, 'error': 'Selected tool path is not an executable file'}
 
+    base_low = os.path.basename(target_path).lower()
+    base_stem = re.sub(r'\.(exe|cmd|bat|py)$', '', base_low)
+    if base_low.startswith('rife-ncnn-vulkan') and tool_id != 'rife':
+        return {
+            'verified': False,
+            'arch': arch_info['arch'],
+            'error': 'This is rife-ncnn-vulkan (RIFE AI), not {}. Drop it into the "RIFE AI (rife-ncnn-vulkan.exe)" slot instead.'.format(tool_id),
+        }
+    if tool_id == 'rife' and base_stem in ('ffmpeg', 'ffprobe', 'demucs', 'matchering', 'mg'):
+        correct_slot = 'matchering' if base_stem == 'mg' else base_stem
+        return {
+            'verified': False,
+            'arch': arch_info['arch'],
+            'error': 'This is {} (not RIFE AI). Drop it into the "{}" slot instead.'.format(os.path.basename(target_path), correct_slot),
+        }
+
     _prepare_executable(target_path)
-    flag_sets = [['-version']] if tool_id in ('ffmpeg', 'ffprobe') else [['--help'], ['--version'], ['-h']]
+    if tool_id in ('ffmpeg', 'ffprobe'):
+        flag_sets = [['-version']]
+    elif tool_id == 'rife':
+        flag_sets = [['-h'], []]
+    else:
+        flag_sets = [['--help'], ['--version'], ['-h']]
     prefix_cmd = _build_tool_exec_prefix(target_path)
 
     last_err = ''
@@ -1041,8 +1062,36 @@ def verify_tool_target(tool_id, target_path, host_hw=None):
             **_win_popen_kwargs()
             )
             out_text = (res.stdout.decode('utf-8', errors='replace') + '\n' + res.stderr.decode('utf-8', errors='replace')).strip()
+            out_low = out_text.lower()
             first_line = next((ln.strip() for ln in out_text.splitlines() if ln.strip()), '')
-            if res.returncode == 0 or (tool_id in ('demucs', 'matchering') and res.returncode == 2 and first_line):
+            if tool_id == 'rife':
+                is_rife_usage = (
+                    'rife-ncnn-vulkan' in out_low
+                    or 'spatial tta' in out_low
+                    or 'temporal tta' in out_low
+                    or ('model-path' in out_low and any(m in out_low for m in ('input0-path', 'time-step', 'num-frame')))
+                )
+                if res.returncode == 0 or is_rife_usage:
+                    model_dir = find_rife_model_dir(target_path)
+                    if model_dir:
+                        ver_str = 'rife-ncnn-vulkan • Model: {}'.format(os.path.basename(model_dir))
+                        warn_msg = arch_val['warning']
+                    else:
+                        ver_str = 'rife-ncnn-vulkan (model folder missing)'
+                        warn_msg = (
+                            'Binary verified, but no RIFE model folder (e.g. rife-v4.6 with flownet.param/.bin) '
+                            'was found next to it. Drop the full rife-ncnn-vulkan .zip archive or copy rife-v4.6/ '
+                            'into local_tools/bin/.'
+                        )
+                    return {
+                        'verified': True,
+                        'arch': arch_info['arch'],
+                        'rosettaWarning': False,
+                        'warning': warn_msg,
+                        'version': ver_str,
+                        'isAppBundle': False,
+                    }
+            elif res.returncode == 0 or (tool_id in ('demucs', 'matchering') and res.returncode == 2 and first_line):
                 return {
                     'verified': True,
                     'arch': arch_info['arch'],
@@ -1148,6 +1197,35 @@ def _detect_default_tool_entry(tool_id, host_hw):
             'rosettaWarning': False,
             'warning': aval.get('warning'),
             'version': 'Detected on host',
+            'verified': bool(aval['compatible']),
+            'registeredAt': None,
+        }
+    if tool_id == 'rife':
+        p = find_rife_binary()
+        if not p:
+            return None
+        ainfo = inspect_binary_arch(p)
+        aval = validate_arch_for_host(ainfo, host_hw, tool_id=tool_id)
+        model_dir = find_rife_model_dir(p)
+        if model_dir:
+            ver_str = 'rife-ncnn-vulkan • Model: {}'.format(os.path.basename(model_dir))
+            warn_msg = aval.get('warning')
+        else:
+            ver_str = 'rife-ncnn-vulkan (model folder missing)'
+            warn_msg = (
+                'Binary detected, but no RIFE model folder (e.g. rife-v4.6 with flownet.param/.bin) '
+                'was found next to it. Drop the full rife-ncnn-vulkan .zip archive or copy rife-v4.6/ '
+                'into local_tools/bin/.'
+            )
+        is_local = os.path.abspath(p).lower().startswith(os.path.abspath(get_local_tools_paths()['root']).lower() + os.sep)
+        return {
+            'tool': tool_id,
+            'path': p,
+            'source': 'local_tools' if is_local else 'system',
+            'arch': ainfo['arch'],
+            'rosettaWarning': False,
+            'warning': warn_msg,
+            'version': ver_str,
             'verified': bool(aval['compatible']),
             'registeredAt': None,
         }
@@ -1365,6 +1443,12 @@ def _pick_tool_artifact(tool_id, files, bundles):
         if not cand and len(files) == 1:
             cand = files[0]
         return cand
+    if tool_id == 'rife':
+        cand = next((f for f in files if match_name(f, {'rife-ncnn-vulkan'})), None)
+        if not cand:
+            exes = [f for f in files if _is_executable_candidate(f)]
+            cand = exes[0] if len(exes) == 1 else (files[0] if len(files) == 1 else None)
+        return cand
     if tool_id == 'demucs':
         cand = next((f for f in files if match_name(f, {'demucs', 'demucs.py'})), None)
         if not cand:
@@ -1382,7 +1466,88 @@ def _pick_tool_artifact(tool_id, files, bundles):
     return None
 
 
-def _install_tool_artifact(tool_id, artifact_path, orig_filename=''):
+def _install_rife_companions(src_dir, dest_bin_dir, extra_search_root=None):
+    os.makedirs(dest_bin_dir, exist_ok=True)
+    # 1. Copy sibling *.dll files (e.g. vcomp140.dll) next to the RIFE binary
+    if src_dir and os.path.isdir(src_dir):
+        try:
+            for entry in os.scandir(src_dir):
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                if not entry.name.lower().endswith('.dll'):
+                    continue
+                dst_dll = os.path.join(dest_bin_dir, entry.name)
+                try:
+                    if os.path.exists(dst_dll) and os.path.samefile(entry.path, dst_dll):
+                        continue
+                except OSError:
+                    pass
+                shutil.copy2(entry.path, dst_dll)
+        except OSError:
+            pass
+
+    # 2. Copy valid RIFE model subdirectories (e.g. rife-v4.6/) from src_dir and optional archive/folder root
+    roots_to_scan = []
+    seen_roots = set()
+    for root in (src_dir, extra_search_root):
+        if not root or not os.path.isdir(root):
+            continue
+        rk = os.path.realpath(root)
+        if rk not in seen_roots:
+            seen_roots.add(rk)
+            roots_to_scan.append(root)
+
+    copied_models = set()
+    for root in roots_to_scan:
+        try:
+            for entry in sorted(os.scandir(root), key=lambda e: e.name):
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                low_name = entry.name.lower()
+                if not low_name.startswith('rife'):
+                    continue
+                if _is_valid_rife_model_dir(entry.path):
+                    if low_name in copied_models:
+                        continue
+                    dst_model = os.path.join(dest_bin_dir, entry.name)
+                    try:
+                        if os.path.exists(dst_model) and os.path.samefile(entry.path, dst_model):
+                            copied_models.add(low_name)
+                            continue
+                    except OSError:
+                        pass
+                    if os.path.exists(dst_model):
+                        safe_rmtree(dst_model, ignore_errors=True)
+                    copy_dir_recursive(entry.path, dst_model)
+                    copied_models.add(low_name)
+                else:
+                    # 1-level container folder (e.g. rife-ncnn-vulkan-20221029-windows/)
+                    try:
+                        for sub in sorted(os.scandir(entry.path), key=lambda e: e.name):
+                            if not sub.is_dir(follow_symlinks=False):
+                                continue
+                            sub_low = sub.name.lower()
+                            if not sub_low.startswith('rife') or sub_low in copied_models:
+                                continue
+                            if _is_valid_rife_model_dir(sub.path):
+                                dst_model = os.path.join(dest_bin_dir, sub.name)
+                                try:
+                                    if os.path.exists(dst_model) and os.path.samefile(sub.path, dst_model):
+                                        copied_models.add(sub_low)
+                                        continue
+                                except OSError:
+                                    pass
+                                if os.path.exists(dst_model):
+                                    safe_rmtree(dst_model, ignore_errors=True)
+                                copy_dir_recursive(sub.path, dst_model)
+                                copied_models.add(sub_low)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+
+def _install_tool_artifact(tool_id, artifact_path, orig_filename='', extra_search_root=None):
     paths = get_local_tools_paths()
     os.makedirs(paths['binDir'], exist_ok=True)
     os.makedirs(paths['appsDir'], exist_ok=True)
@@ -1416,6 +1581,9 @@ def _install_tool_artifact(tool_id, artifact_path, orig_filename=''):
     if tool_id in ('ffmpeg', 'ffprobe'):
         ext = '.exe' if (low.endswith('.exe') or sys.platform == 'win32') else ''
         target_name = tool_id + ext
+    elif tool_id == 'rife':
+        ext = '.exe' if (low.endswith('.exe') or (sys.platform == 'win32' and not low.endswith(('.cmd', '.bat', '.py')))) else os.path.splitext(leaf_name)[1]
+        target_name = 'rife-ncnn-vulkan' + ext
     else:
         safe_leaf = sanitize_filename_component(leaf_name).strip() or tool_id
         target_name = safe_leaf
@@ -1427,16 +1595,18 @@ def _install_tool_artifact(tool_id, artifact_path, orig_filename=''):
     if os.path.abspath(artifact_path) != os.path.abspath(dest):
         shutil.copy2(artifact_path, dest)
     _prepare_executable(dest)
+    if tool_id == 'rife':
+        _install_rife_companions(os.path.dirname(artifact_path), paths['binDir'], extra_search_root=extra_search_root)
     return dest
 
 
-def _register_and_verify_single_tool(tool_id, artifact_path, orig_filename='', source_kind='local_tools', direct_dir=False):
+def _register_and_verify_single_tool(tool_id, artifact_path, orig_filename='', source_kind='local_tools', direct_dir=False, extra_search_root=None):
     host_hw = detect_host_hardware()
     if direct_dir:
         dest_path = os.path.abspath(artifact_path)
         cleanup_on_fail = False
     else:
-        dest_path = _install_tool_artifact(tool_id, artifact_path, orig_filename=orig_filename)
+        dest_path = _install_tool_artifact(tool_id, artifact_path, orig_filename=orig_filename, extra_search_root=extra_search_root)
         cleanup_on_fail = True
 
     try:
@@ -1516,7 +1686,10 @@ def process_tool_registration_source(tool_id, source_path, orig_filename=''):
             artifact = _pick_tool_artifact(tool_id, files, bundles)
             if not artifact:
                 return {'ok': False, 'status': 400, 'error': 'No matching {} executable found inside folder.'.format(tool_id)}
-            rec, ver = _register_and_verify_single_tool(tool_id, artifact, orig_filename=os.path.basename(artifact))
+            rec, ver = _register_and_verify_single_tool(
+                tool_id, artifact, orig_filename=os.path.basename(artifact),
+                extra_search_root=(source_path if tool_id == 'rife' else None),
+            )
             if not rec:
                 return {'ok': False, 'status': 400, 'error': ver.get('error'), 'archMismatch': bool(ver.get('archMismatch')), 'detectedArch': ver.get('arch'), 'hostHardware': host_hw}
             refresh_tool_binaries(reprobe_hw=(tool_id == 'ffmpeg'))
@@ -1552,7 +1725,10 @@ def process_tool_registration_source(tool_id, source_path, orig_filename=''):
 
             if not artifact:
                 return {'ok': False, 'status': 400, 'error': 'Could not locate {} binary inside archive {}'.format(tool_id, clean_name)}
-            rec, ver = _register_and_verify_single_tool(tool_id, artifact, orig_filename=os.path.basename(artifact))
+            rec, ver = _register_and_verify_single_tool(
+                tool_id, artifact, orig_filename=os.path.basename(artifact),
+                extra_search_root=(tmp_extract if tool_id == 'rife' else None),
+            )
             if not rec:
                 return {'ok': False, 'status': 400, 'error': ver.get('error'), 'archMismatch': bool(ver.get('archMismatch')), 'detectedArch': ver.get('arch'), 'hostHardware': host_hw}
 
@@ -1795,8 +1971,19 @@ def find_rife_binary():
     env_path = str(os.environ.get('GCUT_RIFE_PATH') or '').strip()
     if env_path and os.path.isfile(env_path):
         return env_path
-    exe_names = ('rife-ncnn-vulkan.exe', 'rife-ncnn-vulkan') if sys.platform == 'win32' else ('rife-ncnn-vulkan',)
     paths = get_local_tools_paths()
+    reg_file = paths['registryFile']
+    try:
+        if os.path.isfile(reg_file):
+            with tool_registry_lock:
+                with open(reg_file, 'r', encoding='utf-8') as f:
+                    reg = json.load(f)
+            entry = ((reg.get('tools') or {}).get('rife')) if isinstance(reg, dict) else None
+            if isinstance(entry, dict) and entry.get('path') and os.path.isfile(str(entry['path'])):
+                return str(entry['path'])
+    except Exception:
+        pass
+    exe_names = ('rife-ncnn-vulkan.exe', 'rife-ncnn-vulkan') if sys.platform == 'win32' else ('rife-ncnn-vulkan',)
     app_bases = [paths['binDir'], os.path.join(APP_DIR, 'bin'), APP_DIR]
     for base in app_bases:
         for ename in exe_names:
@@ -11011,6 +11198,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     # Also discover manually placed files in ./local_tools/ via terminal command
                     if slot in ('ffmpeg', 'ffprobe'):
                         cand_path = find_binary(slot)
+                    elif slot == 'rife':
+                        cand_path = find_rife_binary()
                     elif slot in ('demucs', 'matchering'):
                         for entry_dir in (paths['binDir'], paths['appsDir']):
                             if os.path.isdir(entry_dir):
@@ -11036,7 +11225,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                         reg_tools[slot] = {
                             'tool': slot,
                             'path': cand_path,
-                            'source': 'local_tools' if os.path.abspath(cand_path).startswith(paths['root'] + os.sep) else 'system',
+                            'source': 'local_tools' if os.path.abspath(cand_path).lower().startswith(os.path.abspath(paths['root']).lower() + os.sep) else 'system',
                             'arch': ver.get('arch', 'unknown'),
                             'rosettaWarning': bool(ver.get('rosettaWarning')),
                             'warning': ver.get('warning'),

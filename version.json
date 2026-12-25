@@ -1,11 +1,23 @@
 {
-  "version": "1.12.2",
+  "version": "1.12.3",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.12.3",
+      "type": "tiny",
+      "date": "2026-12-25",
+      "title": "Fix rife-ncnn-vulkan.exe Verification & Add Dedicated RIFE AI Slot",
+      "changes": [
+        "Added a dedicated RIFE AI (rife-ncnn-vulkan.exe) slot to Tools Setup and the manual PowerShell fallback selector",
+        "Fixed rife-ncnn-vulkan.exe verification failing when -h prints CLI usage text (such as '-x enable spatial tta mode') to stderr with a non-zero exit code",
+        "Added wrong-slot detection so dropping rife-ncnn-vulkan.exe into Matchering (or dropping FFmpeg/FFprobe/Demucs/Matchering into RIFE) reports the exact slot to use instead of a cryptic verification error",
+        "Automatically copies sibling *.dll files (e.g. vcomp140.dll) and valid RIFE model folders (e.g. rife-v4.6) into local_tools/bin/ when registering a RIFE archive or folder, and warns clearly if the model folder is missing"
+      ]
+    },
     {
       "version": "1.12.2",
       "type": "tiny",
