@@ -165,7 +165,7 @@
       rifeFound: false,
       rifeBinaryFound: false,
       rifeModelName: null,
-      hwSupport: { h264_nvenc: false, hevc_nvenc: false, gpuName: null },
+      hwSupport: { h264_nvenc: false, hevc_nvenc: false, gpuName: null, probed: false },
       hostHardware: null,
       localToolsDir: './local_tools',
       toolRegistrySummary: null,
@@ -17128,6 +17128,7 @@
     }
   }
 
+  let _hwProbePollInFlight = false;
   async function refreshSystemStatusSnapshot() {
     try {
       state.systemStatus = await apiJson('/api/system/status');
@@ -17135,8 +17136,26 @@
         state.csrfToken = state.systemStatus.csrfToken;
       }
       syncToolStatusIndicators();
+      if (el.exportModal && !el.exportModal.classList.contains('hidden')) {
+        syncCustomExportModalHints(false);
+      }
     } catch {
       // Keep current status on transient error
+    }
+  }
+
+  async function pollHwProbeUntilReady(maxAttempts = 15, delayMs = 600) {
+    if (_hwProbePollInFlight) return;
+    if (state.systemStatus?.hwSupport?.probed === true) return;
+    _hwProbePollInFlight = true;
+    try {
+      for (let i = 0; i < maxAttempts; i++) {
+        await new Promise((r) => setTimeout(r, delayMs));
+        await refreshSystemStatusSnapshot();
+        if (state.systemStatus?.hwSupport?.probed === true) break;
+      }
+    } finally {
+      _hwProbePollInFlight = false;
     }
   }
 
@@ -18618,6 +18637,7 @@
 
     const isAudioOnly = Boolean(el.exportAudioOnlyCheckbox?.checked);
     const hasNvenc = codec === 'h265' ? Boolean(hw.hevc_nvenc) : Boolean(hw.h264_nvenc);
+    const hwProbed = hw.probed !== false;
     const gpuSuffix = hw.gpuName ? ` • ${hw.gpuName}` : '';
     const audioBitrate = el.exportAudioBitrateSelect?.value || '192k';
 
@@ -18650,6 +18670,8 @@
       el.exportEncoderText.textContent = `Software encoder selected (${codec === 'h265' ? 'libx265 • -tag:v hvc1' : 'libx264 High Profile'})`;
     } else if (hasNvenc) {
       el.exportEncoderText.textContent = `Hardware NVIDIA NVENC ready (${codec === 'h265' ? 'hevc_nvenc • -tag:v hvc1' : 'h264_nvenc'}${gpuSuffix})`;
+    } else if (!hwProbed) {
+      el.exportEncoderText.textContent = 'Probing NVIDIA NVENC hardware encoder…';
     } else {
       el.exportEncoderText.textContent = `NVIDIA NVENC unavailable — automatic software fallback (${codec === 'h265' ? 'libx265' : 'libx264'})`;
     }
@@ -18883,6 +18905,11 @@
     if (el.exportBitrateInput) el.exportBitrateInput.value = String(prefs.bitrateMbps);
     if (el.exportQualitySelect) el.exportQualitySelect.value = prefs.quality;
     if (el.exportAudioBitrateSelect) el.exportAudioBitrateSelect.value = prefs.audioBitrate;
+    refreshSystemStatusSnapshot().then(() => {
+      if (state.systemStatus?.hwSupport?.probed === false) {
+        pollHwProbeUntilReady();
+      }
+    });
     if (el.exportAudioOnlyCheckbox) {
       el.exportAudioOnlyCheckbox.checked = false;
       el.exportAudioOnlyCheckbox.disabled = true;
@@ -22796,6 +22823,9 @@
         el.ffmpegBanner.classList.remove('hidden');
       }
       syncToolStatusIndicators();
+      if (state.systemStatus?.hwSupport?.probed === false) {
+        pollHwProbeUntilReady();
+      }
     } catch {
       // Non-fatal
     }

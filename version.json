@@ -1,11 +1,22 @@
 {
-  "version": "1.13.0",
+  "version": "1.13.1",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.13.1",
+      "type": "tiny",
+      "date": "2026-12-25",
+      "title": "Fix Startup NVENC Probe UI Race in Export Modal",
+      "changes": [
+        "Fixed a startup timing race where the Export modal could briefly show 'NVIDIA NVENC unavailable' if the page loaded before the ~2-second background NVENC probe completed",
+        "Added automatic NVENC probe polling after startup, live status refresh when opening Custom Export, and a 'Probing NVIDIA NVENC hardware encoder…' message while probing is still running",
+        "Updated Re-verify All Tools to re-probe NVENC whenever it was not previously marked ready"
+      ]
+    },
     {
       "version": "1.13.0",
       "type": "minor",

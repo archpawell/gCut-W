@@ -337,7 +337,7 @@ def setup_file_logging():
 
 def load_local_version_info():
     default_info = {
-        'version': '1.13.0',
+        'version': '1.13.1',
         'scheme': {'tiny': '+0.0.1', 'minor': '+0.1.0', 'major': '+1.0.0'},
         'changelog': [],
     }
@@ -346,7 +346,7 @@ def load_local_version_info():
             with open(VERSION_FILE, 'r', encoding='utf-8') as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                ver = str(data.get('version') or '1.13.0').lstrip('vV').strip() or '1.13.0'
+                ver = str(data.get('version') or '1.13.1').lstrip('vV').strip() or '1.13.1'
                 scheme = data.get('scheme') if isinstance(data.get('scheme'), dict) else default_info['scheme']
                 changelog = data.get('changelog') if isinstance(data.get('changelog'), list) else []
                 return {'version': ver, 'scheme': scheme, 'changelog': changelog}
@@ -1228,7 +1228,7 @@ def refresh_tool_binaries(reprobe_hw=False):
     rife_model_dir = find_rife_model_dir(rife_path)
     realesrgan_path = find_realesrgan_binary()
     realesrgan_model_dir, realesrgan_model_name, realesrgan_model_scale = find_realesrgan_model(realesrgan_path)
-    if reprobe_hw and ffmpeg_path and ffmpeg_path != prev_ffmpeg:
+    if reprobe_hw and ffmpeg_path and (ffmpeg_path != prev_ffmpeg or not hw_support.get('probed') or not hw_support.get('h264_nvenc')):
         probe_hardware_encoders()
 
 
