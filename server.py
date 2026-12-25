@@ -111,7 +111,12 @@ ZIP_STORED_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.m4a', '.mp3', '.jpg', '.jpeg'
 APP_NAME = 'gCut-W'
 GITHUB_REPO_URL = 'https://github.com/archpawell/gCut-W.git'
 REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/archpawell/gCut-W/main/version.json'
-TOOL_SLOTS = ('ffmpeg', 'ffprobe', 'rife', 'demucs', 'matchering', 'vst3_dir')
+UPSCALER_SLOTS = ('nvidia_cuda', 'pytorch_cuda', 'realesrgan', 'realcugan', 'waifu2x', 'mpv_shaders')
+TOOL_SLOTS = (
+    'ffmpeg', 'ffprobe', 'rife', 'demucs', 'matchering', 'vst3_dir',
+    'nvidia_cuda', 'pytorch_cuda', 'realesrgan', 'realcugan', 'waifu2x', 'mpv_shaders',
+)
+PYTORCH_MODEL_EXTS = ('.pth', '.pt', '.safetensors', '.ckpt')
 TOOL_ARCHIVE_EXTS = {'.zip', '.7z', '.tar', '.gz', '.tgz', '.xz', '.bz2'}
 WIN_NO_WINDOW_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000) if sys.platform == 'win32' else 0
 WIN_DETACHED_FLAGS = (
@@ -221,6 +226,11 @@ reverse_jobs_lock = threading.Lock()
 reverse_jobs = {}
 reverse_queue = queue.Queue()
 reverse_worker_started = False
+scale2k_jobs_lock = threading.Lock()
+scale2k_jobs = {}
+scale2k_job_runtime = {}
+scale2k_queue = queue.Queue()
+scale2k_worker_started = False
 tool_registry_lock = threading.Lock()
 master_jobs_lock = threading.Lock()
 master_jobs = {}
@@ -500,6 +510,8 @@ def get_local_tools_paths():
         'binDir': os.path.join(root, 'bin'),
         'appsDir': os.path.join(root, 'apps'),
         'pluginsDir': os.path.join(root, 'plugins'),
+        'shadersDir': os.path.join(root, 'shaders'),
+        'pytorchModelsDir': os.path.join(root, 'models', 'pytorch'),
         'registryFile': os.path.join(root, 'registry.json'),
     }
 
@@ -1061,6 +1073,113 @@ def verify_tool_target(tool_id, target_path, host_hw=None):
             'bundleCount': compatible_count,
         }
 
+    if tool_id == 'nvidia_cuda':
+        cuda_ok, has_cas = _ffmpeg_has_scale_cuda(force=True)
+        if not ffmpeg_path:
+            return {
+                'verified': False,
+                'arch': host_hw.get('arch', 'x86_64'),
+                'error': FFMPEG_MISSING_MSG,
+            }
+        if not cuda_ok:
+            return {
+                'verified': False,
+                'arch': host_hw.get('arch', 'x86_64'),
+                'error': 'FFmpeg scale_cuda filter failed live CUDA probe on this PC. Ensure NVIDIA drivers and a CUDA-enabled FFmpeg build (e.g. Gyan.dev full) are installed.',
+            }
+        ver_label = 'FFmpeg scale_cuda + CAS (NVIDIA GPU)' if has_cas else 'FFmpeg scale_cuda (NVIDIA GPU)'
+        return {
+            'verified': True,
+            'arch': host_hw.get('arch', 'x86_64'),
+            'rosettaWarning': False,
+            'warning': None,
+            'version': ver_label,
+            'isAppBundle': False,
+        }
+
+    if tool_id == 'pytorch_cuda':
+        env_snap = _probe_pytorch_cuda_env(force=True)
+        low_t = target_path.lower()
+        is_model_file = os.path.isfile(target_path) and low_t.endswith(PYTORCH_MODEL_EXTS)
+        is_model_dir = os.path.isdir(target_path) and bool(_list_pytorch_models_in_dir(target_path))
+        is_py_exec = os.path.isfile(target_path) and low_t.endswith(('.exe', '.cmd', '.bat', '.py'))
+        if not (is_model_file or is_model_dir or is_py_exec):
+            return {
+                'verified': False,
+                'arch': 'universal',
+                'error': 'Select a PyTorch model file (.pth, .pt, .safetensors, .ckpt), a folder containing models, or a Python executable.',
+            }
+        if is_model_file or is_model_dir:
+            m_name = os.path.basename(target_path) if is_model_file else os.path.basename(_list_pytorch_models_in_dir(target_path)[0])
+            if env_snap.get('cudaReady') and env_snap.get('spandrelReady') and env_snap.get('pilReady'):
+                gpu_lbl = env_snap.get('gpuName') or 'CUDA'
+                return {
+                    'verified': True,
+                    'arch': 'cuda',
+                    'rosettaWarning': False,
+                    'warning': None,
+                    'version': 'PyTorch CUDA FP16 ({}) • Model: {}'.format(gpu_lbl, m_name),
+                    'isAppBundle': False,
+                }
+            missing = []
+            if not env_snap.get('torchReady'):
+                missing.append('torch (CUDA 12.1)')
+            elif not env_snap.get('cudaReady'):
+                missing.append('CUDA GPU access')
+            if not env_snap.get('spandrelReady'):
+                missing.append('spandrel')
+            if not env_snap.get('pilReady'):
+                missing.append('pillow')
+            warn_msg = 'Model saved ({}), but missing {} in local_tools\\venv. Run the PyTorch CUDA AI installer in the PowerShell Script Generator below.'.format(
+                m_name, ', '.join(missing)
+            )
+            return {
+                'verified': True,
+                'arch': 'cuda' if env_snap.get('cudaReady') else 'unknown',
+                'rosettaWarning': False,
+                'warning': warn_msg,
+                'version': 'Model: {} (awaiting Python deps)'.format(m_name),
+                'isAppBundle': False,
+            }
+        if env_snap.get('cudaReady') and env_snap.get('spandrelReady') and env_snap.get('pilReady'):
+            warn_no_model = None if env_snap.get('modelPath') else 'PyTorch CUDA environment is ready, but no .pth/.safetensors model was found in local_tools\\models\\pytorch\\.'
+            return {
+                'verified': True,
+                'arch': 'cuda',
+                'rosettaWarning': False,
+                'warning': warn_no_model,
+                'version': 'PyTorch CUDA FP16 ({})'.format(env_snap.get('gpuName') or 'CUDA'),
+                'isAppBundle': False,
+            }
+        return {
+            'verified': False,
+            'arch': 'unknown',
+            'error': env_snap.get('detail') or 'Selected Python environment is missing torch CUDA, spandrel, or pillow.',
+        }
+
+    if tool_id == 'mpv_shaders':
+        if os.path.isdir(target_path):
+            shaders = [f for f in os.listdir(target_path) if f.lower().endswith('.glsl')]
+            if shaders:
+                return {
+                    'verified': True,
+                    'arch': 'universal',
+                    'rosettaWarning': False,
+                    'warning': None,
+                    'version': '{} .glsl shader(s)'.format(len(shaders)),
+                    'isAppBundle': False,
+                }
+            return {'verified': False, 'error': 'No .glsl shader files found in directory.'}
+        if target_path.lower().endswith('.glsl') and os.path.isfile(target_path):
+            return {
+                'verified': True,
+                'arch': 'universal',
+                'rosettaWarning': False,
+                'warning': None,
+                'version': 'GLSL Shader ({})'.format(os.path.basename(target_path)),
+                'isAppBundle': False,
+            }
+
     arch_info = inspect_binary_arch(target_path)
     arch_val = validate_arch_for_host(arch_info, host_hw, tool_id=tool_id)
     if not arch_val['compatible']:
@@ -1076,19 +1195,109 @@ def verify_tool_target(tool_id, target_path, host_hw=None):
 
     base_low = os.path.basename(target_path).lower()
     base_stem = re.sub(r'\.(exe|cmd|bat|py)$', '', base_low)
-    if base_low.startswith('rife-ncnn-vulkan') and tool_id != 'rife':
+    known_slot_map = {
+        'rife-ncnn-vulkan': 'rife',
+        'realesrgan-ncnn-vulkan': 'realesrgan',
+        'realcugan-ncnn-vulkan': 'realcugan',
+        'waifu2x-ncnn-vulkan': 'waifu2x',
+        'mpv': 'mpv_shaders',
+        'ffmpeg': 'ffmpeg',
+        'ffprobe': 'ffprobe',
+        'demucs': 'demucs',
+        'matchering': 'matchering',
+        'mg': 'matchering',
+    }
+    matched_slot = known_slot_map.get(base_stem)
+    if matched_slot and matched_slot != tool_id:
+        if tool_id in ('ffmpeg', 'ffprobe', 'rife', 'demucs', 'matchering', 'realesrgan', 'realcugan', 'waifu2x', 'mpv_shaders'):
+            return {
+                'verified': False,
+                'arch': arch_info['arch'],
+                'error': 'This is {} (belongs in the "{}" slot), not {}.'.format(os.path.basename(target_path), matched_slot, tool_id),
+            }
+
+    if tool_id in ('realesrgan', 'realcugan', 'waifu2x'):
+        _prepare_executable(target_path)
+        prefix_cmd = _build_tool_exec_prefix(target_path)
+        last_err = ''
+        for flags in (['-h'], ['--help']):
+            try:
+                res = subprocess.run(
+                    prefix_cmd + flags,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=30,
+                    check=False,
+                    **_win_popen_kwargs()
+                )
+                out_text = (res.stdout.decode('utf-8', errors='replace') + '\n' + res.stderr.decode('utf-8', errors='replace')).strip()
+                first_line = next((ln.strip() for ln in out_text.splitlines() if ln.strip()), '')
+                out_low = out_text.lower()
+                is_dll_crash = ('dll' in out_low and 'not found' in out_low) or res.returncode in (-1073741515, 0xC0000135)
+                if not is_dll_crash and res.returncode in (0, 1, 2, 255, -1, 0xFFFFFFFF) and first_line:
+                    mdir = None
+                    mname = None
+                    if tool_id == 'realesrgan':
+                        mdir, mname, _ = find_realesrgan_model(target_path)
+                    elif tool_id == 'realcugan':
+                        mdir, mname = _find_realcugan_model(target_path)
+                    elif tool_id == 'waifu2x':
+                        mdir, mname = _find_waifu2x_model(target_path)
+                    ver_txt = '{} (model: {})'.format(first_line[:90], mname) if mname else first_line[:120]
+                    warn_txt = arch_val.get('warning')
+                    if not mdir:
+                        warn_txt = 'Binary verified, but model files (.param/.bin) were not found nearby. Drop the full .zip archive or copy the models folder beside the .exe.'
+                    return {
+                        'verified': True,
+                        'arch': arch_info['arch'],
+                        'rosettaWarning': False,
+                        'warning': warn_txt,
+                        'version': ver_txt,
+                        'modelDir': mdir,
+                        'modelName': mname,
+                        'isAppBundle': False,
+                    }
+                last_err = first_line or 'Exited with code {}'.format(res.returncode)
+            except PermissionError as exc:
+                raise _NeedsManualFallbackError('Permission denied executing {}: {}'.format(target_path, exc))
+            except Exception as exc:
+                last_err = str(exc)
         return {
             'verified': False,
             'arch': arch_info['arch'],
-            'error': 'This is rife-ncnn-vulkan (RIFE AI), not {}. Drop it into the "RIFE AI (rife-ncnn-vulkan.exe)" slot instead.'.format(tool_id),
+            'error': 'Verification failed: {}'.format(last_err or 'Unable to run binary'),
         }
-    if tool_id == 'rife' and base_stem in ('ffmpeg', 'ffprobe', 'demucs', 'matchering', 'mg'):
-        correct_slot = 'matchering' if base_stem == 'mg' else base_stem
-        return {
-            'verified': False,
-            'arch': arch_info['arch'],
-            'error': 'This is {} (not RIFE AI). Drop it into the "{}" slot instead.'.format(os.path.basename(target_path), correct_slot),
-        }
+
+    if tool_id == 'mpv_shaders':
+        _prepare_executable(target_path)
+        prefix_cmd = _build_tool_exec_prefix(target_path)
+        try:
+            res = subprocess.run(
+                prefix_cmd + ['--version'],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=20,
+                check=False,
+                **_win_popen_kwargs()
+            )
+            out_text = (res.stdout.decode('utf-8', errors='replace') + '\n' + res.stderr.decode('utf-8', errors='replace')).strip()
+            first_line = next((ln.strip() for ln in out_text.splitlines() if ln.strip()), '')
+            if res.returncode == 0 and first_line:
+                return {
+                    'verified': True,
+                    'arch': arch_info['arch'],
+                    'rosettaWarning': False,
+                    'warning': arch_val['warning'],
+                    'version': first_line[:120],
+                    'isAppBundle': False,
+                }
+        except PermissionError as exc:
+            raise _NeedsManualFallbackError('Permission denied executing {}: {}'.format(target_path, exc))
+        except Exception as exc:
+            return {'verified': False, 'error': str(exc)}
+        return {'verified': False, 'error': 'Verification failed for mpv / shaders target.'}
 
     _prepare_executable(target_path)
     if tool_id in ('ffmpeg', 'ffprobe'):
@@ -1216,18 +1425,670 @@ realesrgan_path = None
 realesrgan_model_dir = None
 realesrgan_model_name = None
 realesrgan_model_scale = 2
+realcugan_path = None
+realcugan_model_dir = None
+realcugan_model_name = None
+waifu2x_path = None
+waifu2x_model_dir = None
+waifu2x_model_name = None
+mpv_path = None
+_libplacebo_lock = threading.Lock()
+_libplacebo_cache = {'path': None, 'supported': False}
+_scale_cuda_lock = threading.Lock()
+_scale_cuda_cache = {'path': None, 'supported': False, 'hasCas': False}
+_pytorch_cuda_lock = threading.Lock()
+_pytorch_cuda_cache = {'key': None, 'snapshot': None}
+
+PYTORCH_CUDA_UPSCALER_SCRIPT = r'''#!/usr/bin/env python3
+import argparse
+import os
+import sys
+
+def _parse_args():
+    p = argparse.ArgumentParser(description='gCut-W PyTorch CUDA FP16 image folder upscaler (spandrel)')
+    p.add_argument('--input', required=True, help='Input directory containing PNG frames')
+    p.add_argument('--output', required=True, help='Output directory for upscaled PNG frames')
+    p.add_argument('--model', required=True, help='Path to .pth / .pt / .safetensors / .ckpt model file')
+    p.add_argument('--tile', type=int, default=512, help='Tile size (0 disables tiling)')
+    p.add_argument('--tile-pad', type=int, default=16, help='Tile overlap padding in pixels')
+    p.add_argument('--fp16', action='store_true', help='Use FP16 Tensor Core inference on CUDA')
+    p.add_argument('--allow-cpu', action='store_true', help='Fallback to CPU if CUDA is unavailable')
+    return p.parse_args()
+
+def _run_tiled(model, img_t, scale, tile, tile_pad, dtype):
+    b, c, h, w = img_t.shape
+    if tile <= 0 or (h <= tile and w <= tile):
+        return model(img_t.to(dtype=dtype))
+    out = img_t.new_empty((b, c, h * scale, w * scale), dtype=dtype)
+    for y in range(0, h, tile):
+        for x in range(0, w, tile):
+            y0 = max(0, y - tile_pad)
+            x0 = max(0, x - tile_pad)
+            y1 = min(h, y + tile + tile_pad)
+            x1 = min(w, x + tile + tile_pad)
+            patch = img_t[:, :, y0:y1, x0:x1].to(dtype=dtype)
+            pred = model(patch)
+            oy0 = (y - y0) * scale
+            ox0 = (x - x0) * scale
+            oy1 = oy0 + (min(h, y + tile) - y) * scale
+            ox1 = ox0 + (min(w, x + tile) - x) * scale
+            out[:, :, y * scale:min(h, y + tile) * scale, x * scale:min(w, x + tile) * scale] = pred[:, :, oy0:oy1, ox0:ox1]
+    return out
+
+def main():
+    args = _parse_args()
+    import numpy as np
+    from PIL import Image
+    import torch
+    from spandrel import ImageModelDescriptor, ModelLoader
+
+    if not os.path.isdir(args.input):
+        print('Input directory not found: {}'.format(args.input), file=sys.stderr)
+        return 1
+    if not os.path.isfile(args.model):
+        print('Model file not found: {}'.format(args.model), file=sys.stderr)
+        return 1
+    os.makedirs(args.output, exist_ok=True)
+
+    use_cuda = bool(torch.cuda.is_available())
+    if not use_cuda and not args.allow_cpu:
+        print('CUDA GPU is not available in this Python environment.', file=sys.stderr)
+        return 1
+    device = torch.device('cuda' if use_cuda else 'cpu')
+    desc = ModelLoader(device=device).load_from_file(args.model)
+    if not isinstance(desc, ImageModelDescriptor):
+        print('Unsupported model type (expected image-to-image super-resolution model).', file=sys.stderr)
+        return 1
+    model = desc.model.eval().to(device)
+    scale = int(getattr(desc, 'scale', 2) or 2)
+    supports_half = bool(getattr(desc, 'supports_half', True))
+    use_fp16 = bool(args.fp16 and use_cuda and supports_half)
+    dtype = torch.float16 if use_fp16 else torch.float32
+    if use_fp16:
+        try:
+            model = model.half()
+        except Exception:
+            use_fp16 = False
+            dtype = torch.float32
+            model = model.float()
+
+    pngs = sorted(fn for fn in os.listdir(args.input) if fn.lower().endswith('.png'))
+    if not pngs:
+        print('No PNG frames found in input directory.', file=sys.stderr)
+        return 1
+
+    tile = max(0, int(args.tile))
+    tile_pad = max(0, int(args.tile_pad))
+    with torch.inference_mode():
+        for idx, fn in enumerate(pngs, 1):
+            in_p = os.path.join(args.input, fn)
+            out_p = os.path.join(args.output, fn)
+            im = Image.open(in_p).convert('RGB')
+            arr = np.asarray(im, dtype=np.float32) / 255.0
+            t = torch.from_numpy(arr).permute(2, 0, 1).unsqueeze(0).to(device=device, dtype=torch.float32)
+            cur_tile = tile
+            while True:
+                try:
+                    out_t = _run_tiled(model, t, scale, cur_tile, tile_pad, dtype)
+                    break
+                except RuntimeError as exc:
+                    is_oom = 'out of memory' in str(exc).lower()
+                    if is_oom and use_cuda and (cur_tile == 0 or cur_tile > 256):
+                        torch.cuda.empty_cache()
+                        cur_tile = 512 if cur_tile == 0 else max(256, cur_tile // 2)
+                        continue
+                    if use_fp16 and not is_oom:
+                        use_fp16 = False
+                        dtype = torch.float32
+                        model = model.float()
+                        out_t = _run_tiled(model, t, scale, cur_tile, tile_pad, dtype)
+                        break
+                    raise
+            out_arr = out_t.squeeze(0).float().clamp(0.0, 1.0).permute(1, 2, 0).cpu().numpy()
+            out_img = Image.fromarray((out_arr * 255.0 + 0.5).astype(np.uint8), mode='RGB')
+            out_img.save(out_p, format='PNG', compress_level=1)
+            if idx % 8 == 0 or idx == len(pngs):
+                print('progress_frames={}'.format(idx), file=sys.stderr, flush=True)
+    return 0
+
+if __name__ == '__main__':
+    raise SystemExit(main())
+'''
+
+
+def _strip_tool_upload_prefix(name):
+    cleaned = sanitize_filename_component(os.path.basename(str(name or ''))).strip()
+    return re.sub(r'^gcut_tool_[0-9a-f]{8}_', '', cleaned, flags=re.IGNORECASE) or cleaned
+
+
+def _find_ncnn_tool_binary(tool_id, bin_name, env_var=''):
+    if env_var:
+        env_p = str(os.environ.get(env_var) or '').strip()
+        if env_p and os.path.isfile(env_p):
+            return env_p
+    paths = get_local_tools_paths()
+    reg_file = paths['registryFile']
+    try:
+        if os.path.isfile(reg_file):
+            with tool_registry_lock:
+                with open(reg_file, 'r', encoding='utf-8') as f:
+                    reg = json.load(f)
+            entry = ((reg.get('tools') or {}).get(tool_id)) if isinstance(reg, dict) else None
+            if isinstance(entry, dict) and entry.get('path') and os.path.isfile(str(entry['path'])):
+                return str(entry['path'])
+    except Exception:
+        pass
+    names = [bin_name + '.exe', bin_name + '.cmd', bin_name + '.bat', bin_name, bin_name + '.py'] if sys.platform == 'win32' else [bin_name, bin_name + '.py']
+    for base_d in (os.path.join(paths['binDir'], tool_id), paths['binDir'], os.path.join(APP_DIR, 'bin'), APP_DIR):
+        for nm in names:
+            cand = os.path.join(base_d, nm)
+            if os.path.isfile(cand):
+                return cand
+    return find_binary(bin_name)
+
+
+def _find_realcugan_model(bin_path=None):
+    preferred = ('models-pro', 'models-se', 'models-nose')
+    dirs = []
+    if bin_path:
+        rb = os.path.dirname(os.path.realpath(bin_path))
+        b = os.path.dirname(os.path.abspath(bin_path))
+        dirs.extend([rb, b])
+    paths = get_local_tools_paths()
+    dirs.extend([os.path.join(paths['binDir'], 'realcugan'), paths['binDir']])
+    for d in dirs:
+        if not d or not os.path.isdir(d):
+            continue
+        for sub in preferred:
+            cand = os.path.join(d, sub)
+            if _is_valid_rife_model_dir(cand):
+                return cand, sub
+    return None, None
+
+
+def _find_waifu2x_model(bin_path=None):
+    preferred = ('models-cunet', 'models-upconv_7_anime_style_art_rgb', 'models-upconv_7_photo')
+    dirs = []
+    if bin_path:
+        rb = os.path.dirname(os.path.realpath(bin_path))
+        b = os.path.dirname(os.path.abspath(bin_path))
+        dirs.extend([rb, b])
+    paths = get_local_tools_paths()
+    dirs.extend([os.path.join(paths['binDir'], 'waifu2x'), paths['binDir']])
+    for d in dirs:
+        if not d or not os.path.isdir(d):
+            continue
+        for sub in preferred:
+            cand = os.path.join(d, sub)
+            if _is_valid_rife_model_dir(cand):
+                return cand, sub
+    return None, None
+
+
+def _find_mpv_binary():
+    paths = get_local_tools_paths()
+    reg_file = paths['registryFile']
+    try:
+        if os.path.isfile(reg_file):
+            with tool_registry_lock:
+                with open(reg_file, 'r', encoding='utf-8') as f:
+                    reg = json.load(f)
+            entry = ((reg.get('tools') or {}).get('mpv_shaders')) if isinstance(reg, dict) else None
+            if isinstance(entry, dict) and entry.get('path'):
+                ep = str(entry['path'])
+                if os.path.isfile(ep) and not ep.lower().endswith('.glsl'):
+                    return ep
+    except Exception:
+        pass
+    return find_binary('mpv')
+
+
+def _find_mpv_shaders():
+    paths = get_local_tools_paths()
+    dirs = [paths['shadersDir']]
+    appdata = os.environ.get('APPDATA') or ''
+    if appdata:
+        dirs.append(os.path.join(appdata, 'mpv', 'shaders'))
+    home = get_home_dir()
+    dirs.append(os.path.join(home, 'mpv', 'shaders'))
+    dirs.append(os.path.join(home, '.config', 'mpv', 'shaders'))
+    reg_file = paths['registryFile']
+    try:
+        if os.path.isfile(reg_file):
+            with tool_registry_lock:
+                with open(reg_file, 'r', encoding='utf-8') as f:
+                    reg = json.load(f)
+            entry = ((reg.get('tools') or {}).get('mpv_shaders')) if isinstance(reg, dict) else None
+            if isinstance(entry, dict) and entry.get('path'):
+                ep = str(entry['path'])
+                if os.path.isfile(ep) and ep.lower().endswith('.glsl'):
+                    return [ep]
+                if os.path.isdir(ep):
+                    dirs.insert(0, ep)
+    except Exception:
+        pass
+    found = []
+    seen = set()
+    for d in dirs:
+        if not d or not os.path.isdir(d):
+            continue
+        try:
+            for fn in sorted(os.listdir(d)):
+                if fn.lower().endswith('.glsl'):
+                    fp = os.path.join(d, fn)
+                    rk = os.path.normcase(os.path.abspath(fp))
+                    if rk not in seen:
+                        seen.add(rk)
+                        found.append(fp)
+        except OSError:
+            pass
+    return found
+
+
+def _ffmpeg_has_libplacebo(force=False):
+    if not ffmpeg_path:
+        return False
+    with _libplacebo_lock:
+        if not force and _libplacebo_cache['path'] == ffmpeg_path:
+            return bool(_libplacebo_cache['supported'])
+        cur_ff = ffmpeg_path
+        supported = False
+        try:
+            res = subprocess.run(
+                [cur_ff, '-hide_banner', '-filters'],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+                **_win_popen_kwargs()
+            )
+            out = res.stdout.decode('utf-8', errors='replace')
+            supported = bool(re.search(r'\blibplacebo\b', out))
+        except Exception:
+            supported = False
+        _libplacebo_cache['path'] = cur_ff
+        _libplacebo_cache['supported'] = supported
+        return supported
+
+
+def _ffmpeg_has_scale_cuda(force=False):
+    if not ffmpeg_path:
+        return False, False
+    with _scale_cuda_lock:
+        if not force and _scale_cuda_cache['path'] == ffmpeg_path:
+            return bool(_scale_cuda_cache['supported']), bool(_scale_cuda_cache['hasCas'])
+        cur_ff = ffmpeg_path
+        supported = False
+        has_cas = False
+        try:
+            res = subprocess.run(
+                [cur_ff, '-hide_banner', '-filters'],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+                **_win_popen_kwargs()
+            )
+            out = res.stdout.decode('utf-8', errors='replace')
+            listed_cuda = bool(re.search(r'\bscale_cuda\b', out))
+            has_cas = bool(re.search(r'\bcas\b', out))
+            if listed_cuda:
+                probe = subprocess.run(
+                    [
+                        cur_ff, '-hide_banner', '-loglevel', 'error',
+                        '-f', 'lavfi', '-i', 'color=c=black:s=256x256:r=24:d=0.05',
+                        '-vf', 'format=nv12,hwupload_cuda,scale_cuda=512:512:interp_algo=lanczos,hwdownload,format=nv12',
+                        '-f', 'null', '-',
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                    check=False,
+                    **_win_popen_kwargs()
+                )
+                supported = (probe.returncode == 0)
+        except Exception:
+            supported = False
+        _scale_cuda_cache['path'] = cur_ff
+        _scale_cuda_cache['supported'] = supported
+        _scale_cuda_cache['hasCas'] = has_cas
+        return supported, has_cas
+
+
+def _list_pytorch_models_in_dir(d):
+    if not d or not os.path.isdir(d):
+        return []
+    found = []
+    try:
+        for fn in os.listdir(d):
+            if fn.lower().endswith(PYTORCH_MODEL_EXTS):
+                fp = os.path.join(d, fn)
+                if os.path.isfile(fp):
+                    found.append(fp)
+    except OSError:
+        pass
+
+    def _model_rank(path):
+        low = os.path.basename(path).lower()
+        for idx, tok in enumerate(('realesr-animevideov3', 'anime', 'span', 'realesrgan', 'realcugan', 'ultrasharp')):
+            if tok in low:
+                return (idx, low)
+        return (99, low)
+
+    found.sort(key=_model_rank)
+    return found
+
+
+def _find_pytorch_python():
+    env_py = str(os.environ.get('GCUT_PYTORCH_PYTHON') or '').strip()
+    if env_py and os.path.isfile(env_py):
+        return env_py
+    paths = get_local_tools_paths()
+    reg_file = paths['registryFile']
+    try:
+        if os.path.isfile(reg_file):
+            with tool_registry_lock:
+                with open(reg_file, 'r', encoding='utf-8') as f:
+                    reg = json.load(f)
+            entry = ((reg.get('tools') or {}).get('pytorch_cuda')) if isinstance(reg, dict) else None
+            if isinstance(entry, dict) and entry.get('path'):
+                ep = str(entry['path'])
+                if os.path.isfile(ep) and ep.lower().endswith(('.exe', '.cmd', '.bat')) and 'python' in os.path.basename(ep).lower():
+                    return ep
+    except Exception:
+        pass
+    venv_py = os.path.join(paths['root'], 'venv', 'Scripts' if sys.platform == 'win32' else 'bin', 'python.exe' if sys.platform == 'win32' else 'python')
+    if os.path.isfile(venv_py):
+        return venv_py
+    return sys.executable
+
+
+def _find_pytorch_models():
+    env_m = str(os.environ.get('GCUT_PYTORCH_MODEL_PATH') or '').strip()
+    if env_m:
+        if os.path.isfile(env_m) and env_m.lower().endswith(PYTORCH_MODEL_EXTS):
+            return [env_m]
+        if os.path.isdir(env_m):
+            hits = _list_pytorch_models_in_dir(env_m)
+            if hits:
+                return hits
+    paths = get_local_tools_paths()
+    reg_file = paths['registryFile']
+    try:
+        if os.path.isfile(reg_file):
+            with tool_registry_lock:
+                with open(reg_file, 'r', encoding='utf-8') as f:
+                    reg = json.load(f)
+            entry = ((reg.get('tools') or {}).get('pytorch_cuda')) if isinstance(reg, dict) else None
+            if isinstance(entry, dict) and entry.get('path'):
+                ep = str(entry['path'])
+                if os.path.isfile(ep) and ep.lower().endswith(PYTORCH_MODEL_EXTS):
+                    return [ep]
+                if os.path.isdir(ep):
+                    hits = _list_pytorch_models_in_dir(ep)
+                    if hits:
+                        return hits
+    except Exception:
+        pass
+    found = []
+    seen = set()
+    for d in (paths['pytorchModelsDir'], os.path.join(paths['binDir'], 'pytorch_cuda')):
+        for fp in _list_pytorch_models_in_dir(d):
+            rk = os.path.normcase(os.path.abspath(fp))
+            if rk not in seen:
+                seen.add(rk)
+                found.append(fp)
+    return found
+
+
+def _probe_pytorch_cuda_env(force=False):
+    py_exe = _find_pytorch_python()
+    models = _find_pytorch_models()
+    model_path = models[0] if models else None
+    model_name = os.path.basename(model_path) if model_path else None
+    model_dir = os.path.dirname(model_path) if model_path else None
+    cache_key = (py_exe, model_path)
+    with _pytorch_cuda_lock:
+        if not force and _pytorch_cuda_cache['key'] == cache_key and isinstance(_pytorch_cuda_cache['snapshot'], dict):
+            return dict(_pytorch_cuda_cache['snapshot'])
+
+        torch_ready = False
+        torch_ver = None
+        cuda_ready = False
+        gpu_name = None
+        spandrel_ready = False
+        pil_ready = False
+        numpy_ready = False
+
+        if py_exe and os.path.isfile(py_exe):
+            probe_code = (
+                "import json\n"
+                "r={'torchReady':False,'torchVer':None,'cudaReady':False,'gpuName':None,'spandrelReady':False,'pilReady':False,'numpyReady':False}\n"
+                "try:\n"
+                " import torch\n"
+                " r['torchReady']=True; r['torchVer']=str(getattr(torch,'__version__',''))\n"
+                " if torch.cuda.is_available():\n"
+                "  r['cudaReady']=True; r['gpuName']=str(torch.cuda.get_device_name(0))\n"
+                "except Exception: pass\n"
+                "for k,m in (('spandrelReady','spandrel'),('pilReady','PIL'),('numpyReady','numpy')):\n"
+                " try: __import__(m); r[k]=True\n"
+                " except Exception: pass\n"
+                "print(json.dumps(r))\n"
+            )
+            try:
+                res = subprocess.run(
+                    [py_exe, '-c', probe_code],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    timeout=15,
+                    check=False,
+                    **_win_popen_kwargs()
+                )
+                if res.returncode == 0:
+                    lines = [ln.strip() for ln in res.stdout.decode('utf-8', errors='replace').splitlines() if ln.strip()]
+                    if lines:
+                        data = json.loads(lines[-1])
+                        if isinstance(data, dict):
+                            torch_ready = bool(data.get('torchReady'))
+                            torch_ver = data.get('torchVer')
+                            cuda_ready = bool(data.get('cudaReady'))
+                            gpu_name = data.get('gpuName')
+                            spandrel_ready = bool(data.get('spandrelReady'))
+                            pil_ready = bool(data.get('pilReady'))
+                            numpy_ready = bool(data.get('numpyReady'))
+            except Exception:
+                pass
+
+        avail = bool(cuda_ready and spandrel_ready and pil_ready and numpy_ready and model_path)
+        if avail:
+            detail = 'Ready ({} FP16 • {})'.format(gpu_name or 'CUDA', model_name)
+        elif cuda_ready and not (spandrel_ready and pil_ready and numpy_ready):
+            miss = [lbl for ok, lbl in ((spandrel_ready, 'spandrel'), (pil_ready, 'pillow'), (numpy_ready, 'numpy')) if not ok]
+            detail = 'CUDA ready ({}) — install {} via Tools Setup'.format(gpu_name or torch_ver or 'PyTorch', '/'.join(miss))
+        elif cuda_ready and not model_path:
+            detail = 'CUDA + spandrel ready — drop a .pth/.safetensors model in Tools Setup'
+        elif torch_ready and not cuda_ready:
+            detail = 'PyTorch found without CUDA — reinstall CUDA 12.1 PyTorch in Tools Setup'
+        else:
+            detail = 'Not installed — run PyTorch CUDA AI script in Tools Setup'
+
+        snap = {
+            'id': 'pytorch_cuda',
+            'available': avail,
+            'path': model_path or (py_exe if cuda_ready else None),
+            'pythonPath': py_exe,
+            'modelPath': model_path,
+            'modelDir': model_dir,
+            'modelName': model_name,
+            'torchReady': torch_ready,
+            'torchVer': torch_ver,
+            'cudaReady': cuda_ready,
+            'gpuName': gpu_name,
+            'spandrelReady': spandrel_ready,
+            'pilReady': pil_ready,
+            'numpyReady': numpy_ready,
+            'detail': detail,
+        }
+        _pytorch_cuda_cache['key'] = cache_key
+        _pytorch_cuda_cache['snapshot'] = dict(snap)
+        return snap
+
+
+def _probe_upscaler_capabilities():
+    threads = [
+        threading.Thread(target=_ffmpeg_has_scale_cuda, daemon=True),
+        threading.Thread(target=_ffmpeg_has_libplacebo, daemon=True),
+        threading.Thread(target=_probe_pytorch_cuda_env, daemon=True),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=18)
+
+
+def _ensure_pytorch_upscale_script():
+    paths = get_local_tools_paths()
+    os.makedirs(paths['binDir'], exist_ok=True)
+    script_path = os.path.join(paths['binDir'], 'gcut_pytorch_upscale.py')
+    content = PYTORCH_CUDA_UPSCALER_SCRIPT.lstrip()
+    try:
+        if os.path.isfile(script_path):
+            with open(script_path, 'r', encoding='utf-8') as f:
+                if f.read() == content:
+                    return script_path
+    except OSError:
+        pass
+    tmp_p = script_path + '.tmp_' + secrets.token_hex(3)
+    with open(tmp_p, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(content)
+    safe_replace(tmp_p, script_path)
+    return script_path
+
+
+def build_upscalers_snapshot():
+    cuda_ok, has_cas = _ffmpeg_has_scale_cuda()
+    if cuda_ok:
+        cuda_detail = 'FFmpeg scale_cuda + CAS (NVIDIA GPU)' if has_cas else 'FFmpeg scale_cuda (NVIDIA GPU)'
+    elif not ffmpeg_path:
+        cuda_detail = FFMPEG_MISSING_MSG
+    else:
+        cuda_detail = 'CUDA scale_cuda unavailable in current FFmpeg / GPU driver'
+
+    pt_snap = _probe_pytorch_cuda_env()
+
+    shaders = _find_mpv_shaders()
+    has_placebo = _ffmpeg_has_libplacebo()
+    has_mpv = bool(mpv_path)
+    mpv_avail = bool(has_placebo or has_mpv)
+    if has_placebo and shaders:
+        mpv_detail = 'FFmpeg libplacebo + {} shader(s)'.format(len(shaders))
+    elif has_placebo:
+        mpv_detail = 'FFmpeg libplacebo (ewa_lanczos)'
+    elif has_mpv and shaders:
+        mpv_detail = 'mpv + {} shader(s)'.format(len(shaders))
+    elif has_mpv:
+        mpv_detail = 'mpv detected (add .glsl shaders optionally)'
+    else:
+        mpv_detail = 'Install mpv or FFmpeg with libplacebo'
+
+    return {
+        'nvidia_cuda': {
+            'id': 'nvidia_cuda',
+            'available': cuda_ok,
+            'path': ffmpeg_path if cuda_ok else None,
+            'modelDir': None,
+            'modelName': 'scale_cuda + CAS' if (cuda_ok and has_cas) else ('scale_cuda' if cuda_ok else None),
+            'detail': cuda_detail,
+        },
+        'pytorch_cuda': {
+            'id': 'pytorch_cuda',
+            'available': bool(pt_snap.get('available')),
+            'path': pt_snap.get('path'),
+            'modelDir': pt_snap.get('modelDir'),
+            'modelName': pt_snap.get('modelName'),
+            'detail': pt_snap.get('detail'),
+        },
+        'realesrgan': {
+            'id': 'realesrgan',
+            'available': bool(realesrgan_path and realesrgan_model_dir),
+            'path': realesrgan_path,
+            'modelDir': realesrgan_model_dir,
+            'modelName': realesrgan_model_name,
+            'detail': (
+                'Ready ({})'.format(realesrgan_model_name)
+                if (realesrgan_path and realesrgan_model_dir)
+                else ('Binary found — missing model files' if realesrgan_path else 'Not installed — configure in Tools Setup')
+            ),
+        },
+        'realcugan': {
+            'id': 'realcugan',
+            'available': bool(realcugan_path and realcugan_model_dir),
+            'path': realcugan_path,
+            'modelDir': realcugan_model_dir,
+            'modelName': realcugan_model_name,
+            'detail': (
+                'Ready ({})'.format(realcugan_model_name)
+                if (realcugan_path and realcugan_model_dir)
+                else ('Binary found — missing model files' if realcugan_path else 'Not installed — configure in Tools Setup')
+            ),
+        },
+        'waifu2x': {
+            'id': 'waifu2x',
+            'available': bool(waifu2x_path and waifu2x_model_dir),
+            'path': waifu2x_path,
+            'modelDir': waifu2x_model_dir,
+            'modelName': waifu2x_model_name,
+            'detail': (
+                'Ready ({})'.format(waifu2x_model_name)
+                if (waifu2x_path and waifu2x_model_dir)
+                else ('Binary found — missing model files' if waifu2x_path else 'Not installed — configure in Tools Setup')
+            ),
+        },
+        'mpv_shaders': {
+            'id': 'mpv_shaders',
+            'available': mpv_avail,
+            'path': mpv_path or (ffmpeg_path if has_placebo else None),
+            'modelDir': get_local_tools_paths()['shadersDir'] if shaders else None,
+            'modelName': os.path.basename(shaders[0]) if shaders else ('libplacebo' if has_placebo else None),
+            'detail': mpv_detail,
+        },
+    }
 
 
 def refresh_tool_binaries(reprobe_hw=False):
     global ffmpeg_path, ffprobe_path, rife_path, rife_model_dir
     global realesrgan_path, realesrgan_model_dir, realesrgan_model_name, realesrgan_model_scale
+    global realcugan_path, realcugan_model_dir, realcugan_model_name
+    global waifu2x_path, waifu2x_model_dir, waifu2x_model_name
+    global mpv_path
     prev_ffmpeg = ffmpeg_path
     ffmpeg_path = find_binary('ffmpeg')
     ffprobe_path = find_binary('ffprobe')
     rife_path = find_rife_binary()
     rife_model_dir = find_rife_model_dir(rife_path)
-    realesrgan_path = find_realesrgan_binary()
+    realesrgan_path = _find_ncnn_tool_binary('realesrgan', 'realesrgan-ncnn-vulkan', 'GCUT_REALESRGAN_PATH')
     realesrgan_model_dir, realesrgan_model_name, realesrgan_model_scale = find_realesrgan_model(realesrgan_path)
+    realcugan_path = _find_ncnn_tool_binary('realcugan', 'realcugan-ncnn-vulkan', 'GCUT_REALCUGAN_PATH')
+    realcugan_model_dir, realcugan_model_name = _find_realcugan_model(realcugan_path)
+    waifu2x_path = _find_ncnn_tool_binary('waifu2x', 'waifu2x-ncnn-vulkan', 'GCUT_WAIFU2X_PATH')
+    waifu2x_model_dir, waifu2x_model_name = _find_waifu2x_model(waifu2x_path)
+    mpv_path = _find_mpv_binary()
+    if ffmpeg_path != prev_ffmpeg or reprobe_hw:
+        with _libplacebo_lock:
+            _libplacebo_cache['path'] = None
+            _libplacebo_cache['supported'] = False
+        with _scale_cuda_lock:
+            _scale_cuda_cache['path'] = None
+            _scale_cuda_cache['supported'] = False
+            _scale_cuda_cache['hasCas'] = False
+    if reprobe_hw:
+        with _pytorch_cuda_lock:
+            _pytorch_cuda_cache['key'] = None
+            _pytorch_cuda_cache['snapshot'] = None
     if reprobe_hw and ffmpeg_path and (ffmpeg_path != prev_ffmpeg or not hw_support.get('probed') or not hw_support.get('h264_nvenc')):
         probe_hardware_encoders()
 
@@ -1314,6 +2175,70 @@ def _detect_default_tool_entry(tool_id, host_hw):
                     'verified': True,
                     'registeredAt': None,
                 }
+    if tool_id == 'nvidia_cuda':
+        snap = build_upscalers_snapshot().get('nvidia_cuda') or {}
+        if snap.get('available'):
+            return {
+                'tool': tool_id,
+                'path': snap.get('path'),
+                'source': 'system',
+                'arch': host_hw.get('arch', 'x86_64'),
+                'rosettaWarning': False,
+                'warning': None,
+                'version': snap.get('detail'),
+                'verified': True,
+                'registeredAt': None,
+            }
+        return None
+    if tool_id == 'pytorch_cuda':
+        snap = _probe_pytorch_cuda_env()
+        if snap.get('path') or snap.get('cudaReady'):
+            is_local = bool(snap.get('path')) and os.path.abspath(str(snap['path'])).lower().startswith(os.path.abspath(get_local_tools_paths()['root']).lower() + os.sep)
+            return {
+                'tool': tool_id,
+                'path': snap.get('path'),
+                'source': 'local_tools' if is_local else 'system',
+                'arch': 'cuda' if snap.get('cudaReady') else 'unknown',
+                'rosettaWarning': False,
+                'warning': None if snap.get('available') else snap.get('detail'),
+                'version': snap.get('detail'),
+                'verified': bool(snap.get('available')),
+                'registeredAt': None,
+            }
+        return None
+    if tool_id in ('realesrgan', 'realcugan', 'waifu2x'):
+        snap = build_upscalers_snapshot().get(tool_id) or {}
+        if snap.get('path'):
+            ainfo = inspect_binary_arch(snap['path'])
+            aval = validate_arch_for_host(ainfo, host_hw, tool_id=tool_id)
+            is_local = os.path.abspath(snap['path']).lower().startswith(os.path.abspath(get_local_tools_paths()['root']).lower() + os.sep)
+            return {
+                'tool': tool_id,
+                'path': snap['path'],
+                'source': 'local_tools' if is_local else 'system',
+                'arch': ainfo['arch'],
+                'rosettaWarning': False,
+                'warning': None if snap.get('available') else snap.get('detail'),
+                'version': snap.get('detail') or 'Detected on host',
+                'verified': bool(snap.get('available') and aval['compatible']),
+                'registeredAt': None,
+            }
+        return None
+    if tool_id == 'mpv_shaders':
+        snap = build_upscalers_snapshot().get('mpv_shaders') or {}
+        if snap.get('available'):
+            return {
+                'tool': tool_id,
+                'path': snap.get('path'),
+                'source': 'system',
+                'arch': host_hw.get('arch', 'x86_64'),
+                'rosettaWarning': False,
+                'warning': None,
+                'version': snap.get('detail'),
+                'verified': True,
+                'registeredAt': None,
+            }
+        return None
     return None
 
 
@@ -1529,12 +2454,30 @@ def _pick_tool_artifact(tool_id, files, bundles):
         return cand
     if tool_id == 'vst3_dir':
         return [b for b in bundles if b.lower().endswith('.vst3')]
+    if tool_id == 'realesrgan':
+        return next((f for f in files if match_name(f, {'realesrgan-ncnn-vulkan', 'realesrgan-ncnn-vulkan.py'})), None) or (files[0] if len(files) == 1 else None)
+    if tool_id == 'realcugan':
+        return next((f for f in files if match_name(f, {'realcugan-ncnn-vulkan', 'realcugan-ncnn-vulkan.py'})), None) or (files[0] if len(files) == 1 else None)
+    if tool_id == 'waifu2x':
+        return next((f for f in files if match_name(f, {'waifu2x-ncnn-vulkan', 'waifu2x-ncnn-vulkan.py'})), None) or (files[0] if len(files) == 1 else None)
+    if tool_id == 'mpv_shaders':
+        mpv_hit = next((f for f in files if match_name(f, {'mpv'})), None)
+        if mpv_hit:
+            return mpv_hit
+        glsl_hit = next((f for f in files if f.lower().endswith('.glsl')), None)
+        if glsl_hit:
+            return glsl_hit
+        return files[0] if len(files) == 1 else None
+    if tool_id == 'pytorch_cuda':
+        model_hits = [f for f in files if f.lower().endswith(PYTORCH_MODEL_EXTS)]
+        if model_hits:
+            return model_hits[0]
+        return files[0] if len(files) == 1 else None
     return None
 
 
-def _install_rife_companions(src_dir, dest_bin_dir, extra_search_root=None):
-    os.makedirs(dest_bin_dir, exist_ok=True)
-    # 1. Copy sibling *.dll files (e.g. vcomp140.dll) next to the RIFE binary
+def _install_ncnn_companions(src_dir, dest_dir, model_prefix, extra_search_root=None):
+    os.makedirs(dest_dir, exist_ok=True)
     if src_dir and os.path.isdir(src_dir):
         try:
             for entry in os.scandir(src_dir):
@@ -1542,7 +2485,7 @@ def _install_rife_companions(src_dir, dest_bin_dir, extra_search_root=None):
                     continue
                 if not entry.name.lower().endswith('.dll'):
                     continue
-                dst_dll = os.path.join(dest_bin_dir, entry.name)
+                dst_dll = os.path.join(dest_dir, entry.name)
                 try:
                     if os.path.exists(dst_dll) and os.path.samefile(entry.path, dst_dll):
                         continue
@@ -1552,7 +2495,6 @@ def _install_rife_companions(src_dir, dest_bin_dir, extra_search_root=None):
         except OSError:
             pass
 
-    # 2. Copy valid RIFE model subdirectories (e.g. rife-v4.6/) from src_dir and optional archive/folder root
     roots_to_scan = []
     seen_roots = set()
     for root in (src_dir, extra_search_root):
@@ -1564,53 +2506,37 @@ def _install_rife_companions(src_dir, dest_bin_dir, extra_search_root=None):
             roots_to_scan.append(root)
 
     copied_models = set()
-    for root in roots_to_scan:
+
+    def _scan_models(cur_dir, depth):
+        if depth > 2 or not os.path.isdir(cur_dir):
+            return
         try:
-            for entry in sorted(os.scandir(root), key=lambda e: e.name):
-                if not entry.is_dir(follow_symlinks=False):
-                    continue
-                low_name = entry.name.lower()
-                if not low_name.startswith('rife'):
-                    continue
-                if _is_valid_rife_model_dir(entry.path):
-                    if low_name in copied_models:
-                        continue
-                    dst_model = os.path.join(dest_bin_dir, entry.name)
-                    try:
-                        if os.path.exists(dst_model) and os.path.samefile(entry.path, dst_model):
-                            copied_models.add(low_name)
-                            continue
-                    except OSError:
-                        pass
-                    if os.path.exists(dst_model):
-                        safe_rmtree(dst_model, ignore_errors=True)
-                    copy_dir_recursive(entry.path, dst_model)
-                    copied_models.add(low_name)
-                else:
-                    # 1-level container folder (e.g. rife-ncnn-vulkan-20221029-windows/)
-                    try:
-                        for sub in sorted(os.scandir(entry.path), key=lambda e: e.name):
-                            if not sub.is_dir(follow_symlinks=False):
-                                continue
-                            sub_low = sub.name.lower()
-                            if not sub_low.startswith('rife') or sub_low in copied_models:
-                                continue
-                            if _is_valid_rife_model_dir(sub.path):
-                                dst_model = os.path.join(dest_bin_dir, sub.name)
-                                try:
-                                    if os.path.exists(dst_model) and os.path.samefile(sub.path, dst_model):
-                                        copied_models.add(sub_low)
-                                        continue
-                                except OSError:
-                                    pass
-                                if os.path.exists(dst_model):
-                                    safe_rmtree(dst_model, ignore_errors=True)
-                                copy_dir_recursive(sub.path, dst_model)
-                                copied_models.add(sub_low)
-                    except OSError:
-                        pass
+            entries = sorted(os.scandir(cur_dir), key=lambda e: e.name)
         except OSError:
-            pass
+            return
+        for entry in entries:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            low_name = entry.name.lower()
+            if low_name.startswith(model_prefix) and _is_valid_rife_model_dir(entry.path):
+                if low_name in copied_models:
+                    continue
+                dst_model = os.path.join(dest_dir, entry.name)
+                try:
+                    if os.path.exists(dst_model) and os.path.samefile(entry.path, dst_model):
+                        copied_models.add(low_name)
+                        continue
+                except OSError:
+                    pass
+                if os.path.exists(dst_model):
+                    safe_rmtree(dst_model, ignore_errors=True)
+                copy_dir_recursive(entry.path, dst_model)
+                copied_models.add(low_name)
+            else:
+                _scan_models(entry.path, depth + 1)
+
+    for root in roots_to_scan:
+        _scan_models(root, 0)
 
 
 def _install_tool_artifact(tool_id, artifact_path, orig_filename='', extra_search_root=None):
@@ -1618,6 +2544,8 @@ def _install_tool_artifact(tool_id, artifact_path, orig_filename='', extra_searc
     os.makedirs(paths['binDir'], exist_ok=True)
     os.makedirs(paths['appsDir'], exist_ok=True)
     os.makedirs(paths['pluginsDir'], exist_ok=True)
+    os.makedirs(paths['shadersDir'], exist_ok=True)
+    os.makedirs(paths['pytorchModelsDir'], exist_ok=True)
 
     if tool_id == 'vst3_dir':
         leaf = os.path.basename(artifact_path.rstrip('/\\'))
@@ -1639,7 +2567,17 @@ def _install_tool_artifact(tool_id, artifact_path, orig_filename='', extra_searc
 
     if os.path.isdir(artifact_path):
         leaf = os.path.basename(artifact_path.rstrip('/\\'))
-        dest = os.path.join(paths['appsDir'], leaf)
+        if tool_id == 'mpv_shaders':
+            dest = os.path.join(paths['shadersDir'], leaf)
+        elif tool_id == 'pytorch_cuda':
+            dest = paths['pytorchModelsDir']
+            for mf in _list_pytorch_models_in_dir(artifact_path):
+                m_dst = os.path.join(dest, os.path.basename(mf))
+                if os.path.abspath(mf) != os.path.abspath(m_dst):
+                    shutil.copy2(mf, m_dst)
+            return dest
+        else:
+            dest = os.path.join(paths['appsDir'], leaf)
         if os.path.abspath(artifact_path) != os.path.abspath(dest):
             if os.path.exists(dest):
                 safe_rmtree(dest, ignore_errors=True)
@@ -1648,6 +2586,33 @@ def _install_tool_artifact(tool_id, artifact_path, orig_filename='', extra_searc
 
     leaf_name = os.path.basename(artifact_path)
     low = leaf_name.lower()
+    if tool_id in ('realesrgan', 'realcugan', 'waifu2x'):
+        tool_dir = os.path.join(paths['binDir'], tool_id)
+        os.makedirs(tool_dir, exist_ok=True)
+        clean_leaf = _strip_tool_upload_prefix(orig_filename or leaf_name) or (tool_id + '-ncnn-vulkan.exe')
+        if sys.platform == 'win32' and not clean_leaf.lower().endswith(('.exe', '.cmd', '.bat', '.py')):
+            clean_leaf = tool_id + '-ncnn-vulkan.exe'
+        dest = os.path.join(tool_dir, clean_leaf)
+        if os.path.abspath(artifact_path) != os.path.abspath(dest):
+            shutil.copy2(artifact_path, dest)
+        _prepare_executable(dest)
+        _install_ncnn_companions(os.path.dirname(artifact_path), tool_dir, 'model', extra_search_root=extra_search_root)
+        return dest
+
+    if tool_id == 'mpv_shaders' and low.endswith('.glsl'):
+        clean_leaf = _strip_tool_upload_prefix(orig_filename or leaf_name) or 'shader.glsl'
+        dest = os.path.join(paths['shadersDir'], clean_leaf)
+        if os.path.abspath(artifact_path) != os.path.abspath(dest):
+            shutil.copy2(artifact_path, dest)
+        return dest
+
+    if tool_id == 'pytorch_cuda' and low.endswith(PYTORCH_MODEL_EXTS):
+        clean_leaf = _strip_tool_upload_prefix(orig_filename or leaf_name) or 'model.pth'
+        dest = os.path.join(paths['pytorchModelsDir'], clean_leaf)
+        if os.path.abspath(artifact_path) != os.path.abspath(dest):
+            shutil.copy2(artifact_path, dest)
+        return dest
+
     if tool_id in ('ffmpeg', 'ffprobe'):
         ext = '.exe' if (low.endswith('.exe') or sys.platform == 'win32') else ''
         target_name = tool_id + ext
@@ -1666,7 +2631,7 @@ def _install_tool_artifact(tool_id, artifact_path, orig_filename='', extra_searc
         shutil.copy2(artifact_path, dest)
     _prepare_executable(dest)
     if tool_id == 'rife':
-        _install_rife_companions(os.path.dirname(artifact_path), paths['binDir'], extra_search_root=extra_search_root)
+        _install_ncnn_companions(os.path.dirname(artifact_path), paths['binDir'], 'rife', extra_search_root=extra_search_root)
     return dest
 
 
@@ -1752,17 +2717,30 @@ def process_tool_registration_source(tool_id, source_path, orig_filename=''):
                 refresh_tool_binaries(reprobe_hw=False)
                 return {'ok': True, 'entry': rec, 'hostHardware': host_hw, 'registry': build_tool_registry_snapshot()}
 
+            if tool_id in ('mpv_shaders', 'pytorch_cuda'):
+                has_target = (
+                    any(f.lower().endswith('.glsl') for f in os.listdir(source_path))
+                    if tool_id == 'mpv_shaders'
+                    else bool(_list_pytorch_models_in_dir(source_path))
+                )
+                if has_target:
+                    rec, ver = _register_and_verify_single_tool(tool_id, source_path, orig_filename=clean_name, source_kind='linked_dir', direct_dir=True)
+                    if not rec:
+                        return {'ok': False, 'status': 400, 'error': ver.get('error'), 'archMismatch': bool(ver.get('archMismatch')), 'detectedArch': ver.get('arch'), 'hostHardware': host_hw}
+                    refresh_tool_binaries(reprobe_hw=True)
+                    return {'ok': True, 'entry': rec, 'hostHardware': host_hw, 'registry': build_tool_registry_snapshot()}
+
             files, bundles = _scan_tree_for_tools(source_path)
             artifact = _pick_tool_artifact(tool_id, files, bundles)
             if not artifact:
                 return {'ok': False, 'status': 400, 'error': 'No matching {} executable found inside folder.'.format(tool_id)}
             rec, ver = _register_and_verify_single_tool(
                 tool_id, artifact, orig_filename=os.path.basename(artifact),
-                extra_search_root=(source_path if tool_id == 'rife' else None),
+                extra_search_root=(source_path if tool_id in ('rife', 'realesrgan', 'realcugan', 'waifu2x') else None),
             )
             if not rec:
                 return {'ok': False, 'status': 400, 'error': ver.get('error'), 'archMismatch': bool(ver.get('archMismatch')), 'detectedArch': ver.get('arch'), 'hostHardware': host_hw}
-            refresh_tool_binaries(reprobe_hw=(tool_id == 'ffmpeg'))
+            refresh_tool_binaries(reprobe_hw=(tool_id in ('ffmpeg', 'pytorch_cuda')))
             return {'ok': True, 'entry': rec, 'hostHardware': host_hw, 'registry': build_tool_registry_snapshot()}
 
         companion_tool = None
@@ -1827,7 +2805,7 @@ def process_tool_registration_source(tool_id, source_path, orig_filename=''):
                 return {'ok': False, 'status': 400, 'error': 'Could not locate {} binary inside archive {}'.format(tool_id, clean_name)}
             rec, ver = _register_and_verify_single_tool(
                 tool_id, artifact, orig_filename=os.path.basename(artifact),
-                extra_search_root=(tmp_extract if tool_id == 'rife' else None),
+                extra_search_root=(tmp_extract if tool_id in ('rife', 'realesrgan', 'realcugan', 'waifu2x') else None),
             )
             if not rec:
                 return {'ok': False, 'status': 400, 'error': ver.get('error'), 'archMismatch': bool(ver.get('archMismatch')), 'detectedArch': ver.get('arch'), 'hostHardware': host_hw}
@@ -1869,7 +2847,7 @@ def process_tool_registration_source(tool_id, source_path, orig_filename=''):
             if not rec:
                 return {'ok': False, 'status': 400, 'error': ver.get('error'), 'archMismatch': bool(ver.get('archMismatch')), 'detectedArch': ver.get('arch'), 'hostHardware': host_hw}
 
-        refresh_tool_binaries(reprobe_hw=(tool_id == 'ffmpeg' or companion_tool == 'ffmpeg'))
+        refresh_tool_binaries(reprobe_hw=(tool_id in ('ffmpeg', 'pytorch_cuda') or companion_tool == 'ffmpeg'))
         return {
             'ok': True,
             'entry': rec,
@@ -1938,8 +2916,11 @@ def _is_stashed_local_tool_relpath(rel_path):
     return (
         low.startswith('bin/')
         or low.startswith('models/')
+        or low.startswith('shaders/')
         or low.startswith('rife')
         or low.startswith('realesrgan')
+        or low.startswith('realcugan')
+        or low.startswith('waifu2x')
     )
 
 
@@ -2224,6 +3205,8 @@ def find_realesrgan_model(bin_path=None):
         ])
     local_tools_bin = get_local_tools_paths()['binDir']
     search_dirs.extend([
+        os.path.join(local_tools_bin, 'realesrgan', 'models'),
+        os.path.join(local_tools_bin, 'realesrgan'),
         os.path.join(local_tools_bin, 'models'),
         os.path.join(APP_DIR, 'bin', 'models'),
     ])
@@ -6388,10 +7371,17 @@ def _build_segment_ffmpeg_spec(
         orig_dur = clip.get('origDurationFrames') or clip['durationFrames']
         full_dur_out = orig_dur * fps_mult
         tail_pad = ((int(math.ceil(1.0 / clip['speed'])) + 1) if clip['speed'] < 1.0 else 1) * fps_mult
+        clip_src_w = int(to_number((clip.get('source') or {}).get('width'), 0))
+        clip_src_h = int(to_number((clip.get('source') or {}).get('height'), 0))
+        scale_parts = []
+        if not (clip_src_w == out_w and clip_src_h == out_h):
+            scale_parts = [
+                'scale={}:{}:flags=lanczos:force_original_aspect_ratio=decrease'.format(out_w, out_h),
+                'pad={}:{}:(ow-iw)/2:(oh-ih)/2:black'.format(out_w, out_h),
+            ]
         parts.extend([
             'fps={}'.format(out_fps),
-            'scale={}:{}:flags=lanczos:force_original_aspect_ratio=decrease'.format(out_w, out_h),
-            'pad={}:{}:(ow-iw)/2:(oh-ih)/2:black'.format(out_w, out_h),
+        ] + scale_parts + [
             'setsar=1',
             'format=yuv420p',
             'tpad=stop_mode=clone:stop={}'.format(tail_pad),
@@ -10013,6 +11003,542 @@ def _enqueue_source_reverse(paths_obj, source, variant='orig', engine=None):
 
 
 # ---------------------------------------------------------------------------
+# 2K Video Upscale / Downscale Pipeline (Non-Destructive Source Replacement)
+# ---------------------------------------------------------------------------
+
+SCALE2K_W = 2560
+SCALE2K_H = 1440
+ALLOWED_SCALE2K_ENGINES = ('nvidia_cuda', 'pytorch_cuda', 'realesrgan', 'realcugan', 'waifu2x', 'mpv_shaders', 'ffmpeg')
+
+
+def _compute_2k_target_dims(w, h):
+    sw = max(2, int(to_number(w, 1920)))
+    sh = max(2, int(to_number(h, 1080)))
+    scale = min(float(SCALE2K_W) / float(sw), float(SCALE2K_H) / float(sh))
+    tw = max(2, (js_round(sw * scale) // 2) * 2)
+    th = max(2, (js_round(sh * scale) // 2) * 2)
+    return min(SCALE2K_W, tw), min(SCALE2K_H, th)
+
+
+def _scale2k_video_encode_args(force_cpu=False):
+    if not force_cpu and get_hw_support_snapshot().get('h264_nvenc'):
+        return ['-c:v', 'h264_nvenc', '-preset', 'p6', '-rc', 'constqp', '-qp', '12', '-g', '12', '-pix_fmt', 'yuv420p']
+    return ['-c:v', 'libx264', '-preset', 'medium', '-crf', '12', '-g', '12', '-pix_fmt', 'yuv420p']
+
+
+def _run_ffmpeg_monitored_scale2k(job_id, ffmpeg_args, cancel_event, on_time_cb=None):
+    stderr_tail = ''
+    proc = subprocess.Popen(
+        [ffmpeg_path] + list(ffmpeg_args),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        **_win_popen_kwargs()
+    )
+    with scale2k_jobs_lock:
+        rt = scale2k_job_runtime.get(job_id)
+        if rt is not None:
+            rt['proc'] = proc
+    if cancel_event is not None and cancel_event.is_set():
+        _terminate_process_gracefully(proc)
+    carry = ''
+    try:
+        while True:
+            chunk = proc.stderr.read(4096) if proc.stderr else b''
+            if not chunk:
+                break
+            txt = chunk.decode('utf-8', errors='replace')
+            stderr_tail = (stderr_tail + txt)[-6000:]
+            lines = re.split(r'[\r\n]+', carry + txt)
+            carry = lines.pop() if lines else ''
+            if on_time_cb:
+                for ln in lines:
+                    t = parse_ffmpeg_time_to_seconds(ln)
+                    if t is not None:
+                        on_time_cb(t)
+        proc.wait()
+        if cancel_event is not None and cancel_event.is_set():
+            raise _ExportCancelledError('2K scaling cancelled by user')
+        if carry and on_time_cb:
+            t = parse_ffmpeg_time_to_seconds(carry)
+            if t is not None:
+                on_time_cb(t)
+        return proc.returncode, stderr_tail
+    finally:
+        with scale2k_jobs_lock:
+            rt = scale2k_job_runtime.get(job_id)
+            if rt is not None and rt.get('proc') is proc:
+                rt['proc'] = None
+
+
+def _run_cancellable_scale2k_cmd(cmd, timeout_sec, cancel_event, job_id):
+    if cancel_event is not None and cancel_event.is_set():
+        raise _ExportCancelledError('2K scaling cancelled by user')
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **_win_popen_kwargs()
+    )
+    with scale2k_jobs_lock:
+        rt = scale2k_job_runtime.get(job_id)
+        if rt is not None:
+            rt['proc'] = proc
+    if cancel_event is not None and cancel_event.is_set():
+        _terminate_process_gracefully(proc)
+    try:
+        out, err = proc.communicate(timeout=timeout_sec)
+        if cancel_event is not None and cancel_event.is_set():
+            raise _ExportCancelledError('2K scaling cancelled by user')
+        return proc.returncode, out.decode('utf-8', errors='replace'), err.decode('utf-8', errors='replace')
+    except subprocess.TimeoutExpired:
+        _terminate_process_gracefully(proc)
+        raise RuntimeError('Upscaler timed out')
+    finally:
+        with scale2k_jobs_lock:
+            rt = scale2k_job_runtime.get(job_id)
+            if rt is not None and rt.get('proc') is proc:
+                rt['proc'] = None
+
+
+def _run_scale2k_ffmpeg_vf_with_fallbacks(src_path, tmp_out, vf_str, info, cancel_event, job_id, progress_cb, fail_label):
+    dur = max(0.05, float(info.get('durationSec') or 1.0))
+    has_audio = bool(info.get('hasAudio'))
+    use_nvenc = bool(get_hw_support_snapshot().get('h264_nvenc'))
+    attempts = []
+    audio_copy = ['-c:a', 'copy'] if has_audio else ['-an']
+    audio_aac = ['-c:a', 'aac', '-b:a', '256k', '-ar', str(SAMPLE_RATE), '-ac', '2'] if has_audio else ['-an']
+    if use_nvenc:
+        attempts.append((False, audio_copy))
+        if has_audio:
+            attempts.append((False, audio_aac))
+    attempts.append((True, audio_copy))
+    if has_audio:
+        attempts.append((True, audio_aac))
+
+    last_err = ''
+    for force_cpu, a_args in attempts:
+        args = ['-y', '-hide_banner', '-i', src_path, '-vf', vf_str]
+        args.extend(_scale2k_video_encode_args(force_cpu=force_cpu))
+        args.extend(a_args)
+        args.extend(['-movflags', '+faststart', tmp_out])
+        code, stderr_tail = _run_ffmpeg_monitored_scale2k(
+            job_id,
+            args,
+            cancel_event,
+            on_time_cb=lambda s: progress_cb(min(98, max(2, js_round((s / dur) * 96.0)))),
+        )
+        if code == 0 and os.path.isfile(tmp_out) and os.path.getsize(tmp_out) > 0:
+            return
+        last_err = stderr_tail.strip()[-400:]
+    raise RuntimeError(last_err or fail_label)
+
+
+def _run_scale2k_ffmpeg_downscale(src_path, tmp_out, tw, th, info, cancel_event, job_id, progress_cb):
+    vf = 'scale={}:{}:flags=lanczos+accurate_rnd,setsar=1,format=yuv420p'.format(tw, th)
+    _run_scale2k_ffmpeg_vf_with_fallbacks(src_path, tmp_out, vf, info, cancel_event, job_id, progress_cb, 'FFmpeg 2K downscale failed')
+
+
+def _run_scale2k_nvidia_cuda(src_path, tmp_out, tw, th, info, cancel_event, job_id, progress_cb):
+    cuda_ok, has_cas = _ffmpeg_has_scale_cuda()
+    if not cuda_ok:
+        raise RuntimeError('NVIDIA CUDA scale_cuda filter is not available on this PC.')
+    cas_part = ',cas=0.35' if has_cas else ''
+    vf = 'format=nv12,hwupload_cuda,scale_cuda={}:{}:interp_algo=lanczos,hwdownload,format=nv12{},setsar=1,format=yuv420p'.format(tw, th, cas_part)
+    _run_scale2k_ffmpeg_vf_with_fallbacks(src_path, tmp_out, vf, info, cancel_event, job_id, progress_cb, 'NVIDIA CUDA GPU upscale failed')
+
+
+def _run_scale2k_chunked_image_upscaler(src_path, tmp_out, tw, th, info, cancel_event, job_id, progress_cb, prefix_label, build_upscale_cmd_fn):
+    fps = float(info.get('sourceFps') or 24.0)
+    dur = max(0.05, float(info.get('durationSec') or 1.0))
+    total_frames = max(1, int(info.get('totalFrames') or js_round(dur * fps)))
+    chunk_size = 72
+    work_dir = tempfile.mkdtemp(prefix='gcut_w_2k_{}_'.format(prefix_label))
+    chunk_paths = []
+    try:
+        a_frame = 0
+        chunk_idx = 0
+        while a_frame < total_frames:
+            if cancel_event is not None and cancel_event.is_set():
+                raise _ExportCancelledError('2K scaling cancelled by user')
+            b_frame = min(total_frames, a_frame + chunk_size)
+            in_dir = os.path.join(work_dir, 'in_{}'.format(chunk_idx))
+            out_dir = os.path.join(work_dir, 'out_{}'.format(chunk_idx))
+            os.makedirs(in_dir, exist_ok=True)
+            os.makedirs(out_dir, exist_ok=True)
+
+            ext_cmd = [
+                ffmpeg_path, '-y', '-hide_banner', '-loglevel', 'error',
+                '-i', src_path,
+                '-vf', 'select=between(n\\,{}\\,{}),setpts=N/FRAME_RATE/TB'.format(a_frame, b_frame - 1),
+                '-vsync', '0',
+                os.path.join(in_dir, '%08d.png'),
+            ]
+            rc, _o, e = _run_cancellable_scale2k_cmd(ext_cmd, 300, cancel_event, job_id)
+            in_pngs = sorted(f for f in os.listdir(in_dir) if f.lower().endswith('.png'))
+            if rc != 0 or not in_pngs:
+                raise RuntimeError('Failed extracting frames for 2K upscale: {}'.format(e[:300]))
+
+            up_cmd = build_upscale_cmd_fn(in_dir, out_dir)
+            rc, _o, e = _run_cancellable_scale2k_cmd(up_cmd, 1800, cancel_event, job_id)
+            out_pngs = sorted(f for f in os.listdir(out_dir) if f.lower().endswith('.png'))
+            if rc != 0 or not out_pngs:
+                raise RuntimeError('{} failed: {}'.format(prefix_label, (e or _o)[:350]))
+
+            chunk_mp4 = os.path.join(work_dir, 'chunk_{:05d}.mp4'.format(chunk_idx))
+            encoded = False
+            last_enc_err = ''
+            enc_modes = (False, True) if get_hw_support_snapshot().get('h264_nvenc') else (True,)
+            for force_cpu in enc_modes:
+                enc_cmd = [
+                    ffmpeg_path, '-y', '-hide_banner', '-loglevel', 'error',
+                    '-framerate', '{:.6f}'.format(fps),
+                    '-i', os.path.join(out_dir, '%08d.png'),
+                    '-vf', 'scale={}:{}:flags=lanczos+accurate_rnd,setsar=1,format=yuv420p'.format(tw, th),
+                ] + _scale2k_video_encode_args(force_cpu=force_cpu) + [chunk_mp4]
+                rc, _o, e = _run_cancellable_scale2k_cmd(enc_cmd, 600, cancel_event, job_id)
+                if rc == 0 and os.path.isfile(chunk_mp4) and os.path.getsize(chunk_mp4) > 0:
+                    encoded = True
+                    break
+                last_enc_err = e[:300]
+            if not encoded:
+                raise RuntimeError('Failed encoding upscaled chunk: {}'.format(last_enc_err))
+
+            chunk_paths.append(chunk_mp4)
+            safe_rmtree(in_dir, ignore_errors=True)
+            safe_rmtree(out_dir, ignore_errors=True)
+            progress_cb(min(92, 5 + js_round((b_frame / float(total_frames)) * 87.0)))
+            chunk_idx += 1
+            a_frame = b_frame
+
+        concat_txt = os.path.join(work_dir, 'chunks.txt')
+        with open(concat_txt, 'w', encoding='utf-8', newline='\n') as f:
+            for cp in chunk_paths:
+                f.write(_format_ffmpeg_concat_line(cp))
+        mux_cmd = [ffmpeg_path, '-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', concat_txt]
+        if info.get('hasAudio'):
+            mux_cmd.extend(['-i', src_path, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'copy'])
+        else:
+            mux_cmd.extend(['-map', '0:v:0', '-c:v', 'copy', '-an'])
+        mux_cmd.extend(['-movflags', '+faststart', tmp_out])
+        rc, _o, e = _run_cancellable_scale2k_cmd(mux_cmd, 600, cancel_event, job_id)
+        if (rc != 0 or not os.path.isfile(tmp_out)) and info.get('hasAudio'):
+            mux_re = [
+                ffmpeg_path, '-y', '-hide_banner', '-loglevel', 'error',
+                '-f', 'concat', '-safe', '0', '-i', concat_txt,
+                '-i', src_path, '-map', '0:v:0', '-map', '1:a:0',
+                '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', '-ar', str(SAMPLE_RATE), '-ac', '2',
+                '-movflags', '+faststart', tmp_out,
+            ]
+            rc, _o, e = _run_cancellable_scale2k_cmd(mux_re, 600, cancel_event, job_id)
+        if rc != 0 or not os.path.isfile(tmp_out) or os.path.getsize(tmp_out) == 0:
+            raise RuntimeError('Failed muxing upscaled 2K video: {}'.format(e[:300]))
+        progress_cb(99)
+    finally:
+        safe_rmtree(work_dir, ignore_errors=True)
+
+
+def _run_scale2k_pytorch_cuda(src_path, tmp_out, tw, th, info, cancel_event, job_id, progress_cb):
+    env_snap = _probe_pytorch_cuda_env()
+    if not env_snap.get('available'):
+        raise RuntimeError(env_snap.get('detail') or 'PyTorch CUDA AI environment is not ready.')
+    py_exe = env_snap['pythonPath']
+    model_path = env_snap['modelPath']
+    script_path = _ensure_pytorch_upscale_script()
+
+    def _build_cmd(in_dir, out_dir):
+        return [
+            py_exe, script_path,
+            '--input', in_dir,
+            '--output', out_dir,
+            '--model', model_path,
+            '--tile', '512',
+            '--tile-pad', '16',
+            '--fp16',
+        ]
+
+    _run_scale2k_chunked_image_upscaler(src_path, tmp_out, tw, th, info, cancel_event, job_id, progress_cb, 'pytorch_cuda', _build_cmd)
+
+
+def _run_scale2k_ncnn_video(src_path, tmp_out, tw, th, info, engine, cancel_event, job_id, progress_cb):
+    snap = build_upscalers_snapshot().get(engine) or {}
+    bin_path = snap.get('path')
+    model_dir = snap.get('modelDir')
+    model_name = snap.get('modelName')
+    if not bin_path or not os.path.isfile(bin_path) or not model_dir:
+        raise RuntimeError('{} binary or model files are not configured in Tools Setup.'.format(engine))
+    gpu_args = _get_vulkan_gpu_args()
+    prefix = _build_tool_exec_prefix(bin_path)
+
+    def _build_cmd(in_dir, out_dir):
+        if engine == 'realesrgan':
+            up_scale = '4' if 'x4' in str(model_name or '') else '2'
+            return prefix + ['-i', in_dir, '-o', out_dir, '-m', model_dir, '-n', model_name or 'realesr-animevideov3', '-s', up_scale, '-f', 'png'] + gpu_args
+        if engine == 'realcugan':
+            return prefix + ['-i', in_dir, '-o', out_dir, '-s', '2', '-n', '-1', '-m', model_dir, '-f', 'png'] + gpu_args
+        return prefix + ['-i', in_dir, '-o', out_dir, '-s', '2', '-n', '1', '-m', model_dir, '-f', 'png'] + gpu_args
+
+    _run_scale2k_chunked_image_upscaler(src_path, tmp_out, tw, th, info, cancel_event, job_id, progress_cb, engine, _build_cmd)
+
+
+def _run_scale2k_mpv_shaders(src_path, tmp_out, tw, th, info, cancel_event, job_id, progress_cb):
+    shaders = _find_mpv_shaders()
+    if _ffmpeg_has_libplacebo():
+        # Note: omit -init_hw_device vulkan on Windows Gyan FFmpeg (causes 0xC0000005); bare libplacebo works directly.
+        lp = 'libplacebo=w={}:h={}:upscaler=ewa_lanczos'.format(tw, th)
+        if shaders:
+            esc = _escape_ffmpeg_filter_path(shaders[0])
+            lp += ":custom_shader_path='{}'".format(esc)
+        vf = '{},setsar=1,format=yuv420p'.format(lp)
+        _run_scale2k_ffmpeg_vf_with_fallbacks(src_path, tmp_out, vf, info, cancel_event, job_id, progress_cb, 'FFmpeg libplacebo upscale failed')
+        return
+    if mpv_path:
+        work_dir = tempfile.mkdtemp(prefix='gcut_w_mpv2k_')
+        tmp_vid = os.path.join(work_dir, 'out.mp4')
+        try:
+            cmd = [
+                mpv_path, '--no-config', '--no-audio', '--vo=gpu',
+                '--vf=scale={}:{}'.format(tw, th),
+                '--ovc=libx264', '--ovcopts=crf=12,g=12,pix_fmt=yuv420p',
+                '--o=' + tmp_vid, src_path,
+            ]
+            if shaders:
+                sep = ';' if sys.platform == 'win32' else ':'
+                cmd.insert(3, '--glsl-shaders=' + sep.join(shaders))
+            rc, _o, e = _run_cancellable_scale2k_cmd(cmd, 1800, cancel_event, job_id)
+            if rc != 0 or not os.path.isfile(tmp_vid):
+                raise RuntimeError('mpv shader upscale failed: {}'.format(e[:350]))
+            mux_cmd = [ffmpeg_path, '-y', '-hide_banner', '-loglevel', 'error', '-i', tmp_vid]
+            if info.get('hasAudio'):
+                mux_cmd.extend(['-i', src_path, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k'])
+            else:
+                mux_cmd.extend(['-map', '0:v:0', '-c:v', 'copy', '-an'])
+            mux_cmd.extend(['-movflags', '+faststart', tmp_out])
+            rc, _o, e = _run_cancellable_scale2k_cmd(mux_cmd, 600, cancel_event, job_id)
+            if rc != 0 or not os.path.isfile(tmp_out):
+                raise RuntimeError('Failed muxing mpv 2K output: {}'.format(e[:300]))
+            progress_cb(99)
+        finally:
+            safe_rmtree(work_dir, ignore_errors=True)
+        return
+    raise RuntimeError('Neither FFmpeg libplacebo nor mpv is available.')
+
+
+def _scale2k_worker_loop():
+    while True:
+        job_id = scale2k_queue.get()
+        tmp_out = None
+        try:
+            with scale2k_jobs_lock:
+                job = scale2k_jobs.get(job_id)
+                rt = scale2k_job_runtime.get(job_id)
+                if not job or job.get('status') in ('completed', 'failed', 'cancelled'):
+                    continue
+                cancel_ev = rt['cancelEvent'] if rt else threading.Event()
+                if cancel_ev.is_set():
+                    job['status'] = 'cancelled'
+                    job['completedAt'] = iso_now()
+                    continue
+                job['status'] = 'running'
+                job['startedAt'] = iso_now()
+                job['percent'] = 2
+                proj_id = job['projectId']
+                source_id = job['sourceId']
+                mode = job['mode']
+                engine = job['engine']
+                src_path = job['inputPath']
+                orig_w = job['origWidth']
+                orig_h = job['origHeight']
+                tw = job['targetWidth']
+                th = job['targetHeight']
+
+            paths_obj = get_project_paths(proj_id)
+            if not paths_obj:
+                raise RuntimeError('Invalid project id')
+            ensure_project_dirs(paths_obj)
+            info = _probe_reverse_input_info(src_path)
+            tmp_out = os.path.join(paths_obj['sourcesDir'], '.tmp_2k_{}_{}.mp4'.format(source_id, secrets.token_hex(4)))
+
+            def on_prog(pct):
+                with scale2k_jobs_lock:
+                    j = scale2k_jobs.get(job_id)
+                    if j is not None and j.get('status') == 'running':
+                        j['percent'] = max(j.get('percent', 0), min(99, int(pct)))
+
+            if mode == 'downscale' or engine == 'ffmpeg':
+                _run_scale2k_ffmpeg_downscale(src_path, tmp_out, tw, th, info, cancel_ev, job_id, on_prog)
+            elif engine == 'nvidia_cuda':
+                _run_scale2k_nvidia_cuda(src_path, tmp_out, tw, th, info, cancel_ev, job_id, on_prog)
+            elif engine == 'pytorch_cuda':
+                _run_scale2k_pytorch_cuda(src_path, tmp_out, tw, th, info, cancel_ev, job_id, on_prog)
+            elif engine in ('realesrgan', 'realcugan', 'waifu2x'):
+                _run_scale2k_ncnn_video(src_path, tmp_out, tw, th, info, engine, cancel_ev, job_id, on_prog)
+            elif engine == 'mpv_shaders':
+                _run_scale2k_mpv_shaders(src_path, tmp_out, tw, th, info, cancel_ev, job_id, on_prog)
+            else:
+                raise ValueError('Unsupported 2K engine: {}'.format(engine))
+
+            if cancel_ev.is_set():
+                raise _ExportCancelledError('2K scaling cancelled by user')
+
+            orig_stem = sanitize_filename_component(os.path.splitext(os.path.basename(src_path))[0]).strip() or source_id
+            final_name = '{}_2k_{}.mp4'.format(orig_stem[:60], secrets.token_hex(3))
+            final_path = os.path.join(paths_obj['sourcesDir'], final_name)
+            safe_replace(tmp_out, final_path)
+            tmp_out = None
+
+            probed = _probe_reverse_input_info(final_path)
+            thumb_path = os.path.join(paths_obj['cacheDir'], source_id + '.jpg')
+            try:
+                generate_thumbnail(final_path, thumb_path)
+            except Exception:
+                pass
+
+            try:
+                for fn in os.listdir(paths_obj['cacheDir']):
+                    if (fn.startswith(source_id + '_48fps_') or fn.startswith(source_id + '_rev_')) and fn.lower().endswith('.mp4'):
+                        fp = os.path.join(paths_obj['cacheDir'], fn)
+                        if os.path.isfile(fp) and not os.path.islink(fp):
+                            safe_unlink(fp)
+            except Exception:
+                pass
+
+            updated_src = None
+            updated_proj = None
+            with project_write_lock:
+                proj = read_project_json(paths_obj)
+                if not proj:
+                    raise RuntimeError('Project deleted during 2K scaling')
+                src_obj = next((s for s in (proj.get('sources') or []) if isinstance(s, dict) and s.get('id') == source_id), None)
+                if not src_obj:
+                    raise RuntimeError('Source deleted during 2K scaling')
+                src_obj['path'] = final_path
+                src_obj['storageType'] = 'copied'
+                src_obj['origin'] = 'copied'
+                src_obj['width'] = int(probed.get('width') or tw)
+                src_obj['height'] = int(probed.get('height') or th)
+                src_obj['size'] = int(os.path.getsize(final_path))
+                if os.path.isfile(thumb_path):
+                    src_obj['thumbnailUrl'] = '/api/projects/{}/cache/{}?v={}'.format(
+                        urllib.parse.quote(proj_id), urllib.parse.quote(source_id + '.jpg'), int(time.time())
+                    )
+                src_obj['interpolated48'] = None
+                src_obj['interpolated48Engines'] = {}
+                src_obj['reversedCache'] = {}
+                src_obj['scaled2k'] = {
+                    'mode': mode,
+                    'engine': engine,
+                    'origWidth': int(orig_w),
+                    'origHeight': int(orig_h),
+                    'origPath': src_path,
+                    'createdAt': iso_now(),
+                }
+                proj['updatedAt'] = iso_now()
+                write_project_json_atomic(paths_obj, proj)
+                updated_src = copy.deepcopy(src_obj)
+                updated_proj = copy.deepcopy(proj)
+
+            with scale2k_jobs_lock:
+                j = scale2k_jobs.get(job_id)
+                if j is not None:
+                    j['status'] = 'completed'
+                    j['percent'] = 100
+                    j['source'] = updated_src
+                    j['project'] = updated_proj
+                    j['completedAt'] = iso_now()
+        except _ExportCancelledError:
+            if tmp_out and os.path.exists(tmp_out):
+                try:
+                    safe_unlink(tmp_out)
+                except Exception:
+                    pass
+            with scale2k_jobs_lock:
+                j = scale2k_jobs.get(job_id)
+                if j is not None:
+                    j['status'] = 'cancelled'
+                    j['completedAt'] = iso_now()
+        except Exception as exc:
+            if tmp_out and os.path.exists(tmp_out):
+                try:
+                    safe_unlink(tmp_out)
+                except Exception:
+                    pass
+            with scale2k_jobs_lock:
+                j = scale2k_jobs.get(job_id)
+                if j is not None:
+                    j['status'] = 'failed'
+                    j['error'] = str(exc)
+                    j['completedAt'] = iso_now()
+        finally:
+            scale2k_queue.task_done()
+
+
+def _ensure_scale2k_worker_started():
+    global scale2k_worker_started
+    if scale2k_worker_started:
+        return
+    t = threading.Thread(target=_scale2k_worker_loop, daemon=True)
+    t.start()
+    scale2k_worker_started = True
+
+
+def enqueue_scale2k_job(proj_id, paths_obj, source, mode, engine):
+    if mode not in ('upscale', 'downscale'):
+        raise ValueError('mode must be "upscale" or "downscale"')
+    src_path = source.get('path')
+    if not src_path or not os.path.isfile(str(src_path)):
+        raise ValueError('Source video file is missing on disk.')
+    w = int(to_number(source.get('width'), 0))
+    h = int(to_number(source.get('height'), 0))
+    if mode == 'upscale' and not (w < SCALE2K_W and h < SCALE2K_H):
+        raise ValueError('Video ({}×{}) is already 2K or larger.'.format(w, h))
+    if mode == 'downscale' and not (w > SCALE2K_W or h > SCALE2K_H):
+        raise ValueError('Video ({}×{}) is not larger than 2K.'.format(w, h))
+
+    eff_engine = 'ffmpeg' if mode == 'downscale' else str(engine or 'nvidia_cuda').strip().lower()
+    if mode == 'upscale':
+        if eff_engine not in UPSCALER_SLOTS:
+            raise ValueError('Unknown upscaler engine: {}'.format(eff_engine))
+        snap = build_upscalers_snapshot().get(eff_engine) or {}
+        if not snap.get('available'):
+            raise ValueError('{} is not ready: {}'.format(eff_engine, snap.get('detail') or 'Not installed'))
+
+    tw, th = _compute_2k_target_dims(w, h)
+    with scale2k_jobs_lock:
+        _ensure_scale2k_worker_started()
+        for existing in scale2k_jobs.values():
+            if existing.get('projectId') == proj_id and existing.get('sourceId') == source['id'] and existing.get('status') in ('queued', 'running'):
+                return None, 'conflict'
+        job_id = generate_id('s2k', 6)
+        job = {
+            'id': job_id,
+            'projectId': proj_id,
+            'sourceId': source['id'],
+            'mode': mode,
+            'engine': eff_engine,
+            'inputPath': src_path,
+            'origWidth': w,
+            'origHeight': h,
+            'targetWidth': tw,
+            'targetHeight': th,
+            'status': 'queued',
+            'percent': 0,
+            'source': None,
+            'project': None,
+            'error': None,
+            'createdAt': iso_now(),
+            'startedAt': None,
+            'completedAt': None,
+        }
+        scale2k_jobs[job_id] = job
+        scale2k_job_runtime[job_id] = {'cancelEvent': threading.Event(), 'proc': None}
+        scale2k_queue.put(job_id)
+        pub = {k: v for k, v in job.items() if k != 'inputPath'}
+        return copy.deepcopy(pub), 'ok'
+
+
+# ---------------------------------------------------------------------------
 # Integrated Hardware-Aware Song Mastering Pipeline (5 Stages)
 # ---------------------------------------------------------------------------
 
@@ -10596,6 +12122,10 @@ RE_PROJECT_INTERPOLATE_JOB = re.compile(r'^/api/projects/([^/]+)/interpolate/([^
 RE_PROJECT_REVERSE = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/reverse$')
 RE_PROJECT_REVERSE_LIST = re.compile(r'^/api/projects/([^/]+)/reverse$')
 RE_PROJECT_REVERSE_JOB = re.compile(r'^/api/projects/([^/]+)/reverse/([^/]+)$')
+RE_PROJECT_SCALE2K = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/scale-2k$')
+RE_PROJECT_SCALE2K_LIST = re.compile(r'^/api/projects/([^/]+)/scale-2k$')
+RE_PROJECT_SCALE2K_JOB = re.compile(r'^/api/projects/([^/]+)/scale-2k/([^/]+)$')
+RE_PROJECT_SCALE2K_CANCEL = re.compile(r'^/api/projects/([^/]+)/scale-2k/([^/]+)/cancel$')
 RE_PROJECT_AI_MORPH_PROMOTE = re.compile(r'^/api/projects/([^/]+)/transitions/ai-morph/promote$')
 RE_PROJECT_AI_MORPH = re.compile(r'^/api/projects/([^/]+)/transitions/ai-morph$')
 RE_PROJECT_TEXT_ASSETS_CHECK = re.compile(r'^/api/projects/([^/]+)/text-assets/check$')
@@ -10879,6 +12409,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 'rifeModelName': os.path.basename(rife_model_dir) if rife_model_dir else None,
                 'realesrganFound': bool(realesrgan_path and realesrgan_model_dir),
                 'realesrganModelName': realesrgan_model_name,
+                'upscalers': build_upscalers_snapshot(),
                 'hwSupport': get_hw_support_snapshot(),
                 'hostHardware': detect_host_hardware(),
                 'localToolsDir': get_local_tools_paths()['root'],
@@ -11021,6 +12552,28 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             if not raw_j or raw_j.get('projectId') != proj_id:
                 return self.send_json(404, {'error': 'Reverse job not found'}, head_only=head_only)
             job = {k: v for k, v in raw_j.items() if k not in ('inputPath', 'cachePath', 'cacheFile')}
+            return self.send_json(200, {'job': job}, head_only=head_only)
+
+        m = RE_PROJECT_SCALE2K_LIST.match(req_path)
+        if m:
+            proj_id = urllib.parse.unquote(m.group(1))
+            with scale2k_jobs_lock:
+                jobs = [
+                    copy.deepcopy({k: v for k, v in j.items() if k != 'inputPath'})
+                    for j in scale2k_jobs.values()
+                    if j.get('projectId') == proj_id
+                ]
+            return self.send_json(200, {'jobs': jobs}, head_only=head_only)
+
+        m = RE_PROJECT_SCALE2K_JOB.match(req_path)
+        if m:
+            proj_id = urllib.parse.unquote(m.group(1))
+            job_id = urllib.parse.unquote(m.group(2))
+            with scale2k_jobs_lock:
+                raw_j = copy.deepcopy(scale2k_jobs.get(job_id))
+            if not raw_j or raw_j.get('projectId') != proj_id:
+                return self.send_json(404, {'error': '2K scaling job not found'}, head_only=head_only)
+            job = {k: v for k, v in raw_j.items() if k != 'inputPath'}
             return self.send_json(200, {'job': job}, head_only=head_only)
 
         m = RE_PROJECT_MASTER_AUDIO.match(req_path)
@@ -11476,6 +13029,20 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 urllib.parse.unquote(m.group(2)),
             )
 
+        m = RE_PROJECT_SCALE2K_CANCEL.match(req_path)
+        if m:
+            return self._handle_cancel_scale2k(
+                urllib.parse.unquote(m.group(1)),
+                urllib.parse.unquote(m.group(2)),
+            )
+
+        m = RE_PROJECT_SCALE2K.match(req_path)
+        if m:
+            return self._handle_scale2k_source(
+                urllib.parse.unquote(m.group(1)),
+                urllib.parse.unquote(m.group(2)),
+            )
+
         m = RE_PROJECT_INTERPOLATE_IN_USE.match(req_path)
         if m:
             return self._handle_interpolate_in_use(urllib.parse.unquote(m.group(1)))
@@ -11772,7 +13339,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                         elif browse_filter == 'tools':
                             matches = (
                                 ext_lower in TOOL_ARCHIVE_EXTS
-                                or ext_lower in ('.exe', '.cmd', '.bat', '.py', '.vst3')
+                                or ext_lower in ('.exe', '.cmd', '.bat', '.py', '.vst3', '.glsl', '.pth', '.pt', '.safetensors', '.ckpt')
                             )
                         else:
                             matches = has_allowed_extension(entry.name)
@@ -11914,6 +13481,21 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                         cand_path = find_binary(slot)
                     elif slot == 'rife':
                         cand_path = find_rife_binary()
+                    elif slot == 'nvidia_cuda':
+                        cand_path = ffmpeg_path
+                    elif slot == 'pytorch_cuda':
+                        pt_models = _find_pytorch_models()
+                        cand_path = pt_models[0] if pt_models else _find_pytorch_python()
+                    elif slot in ('realesrgan', 'realcugan', 'waifu2x'):
+                        bin_map = {
+                            'realesrgan': 'realesrgan-ncnn-vulkan',
+                            'realcugan': 'realcugan-ncnn-vulkan',
+                            'waifu2x': 'waifu2x-ncnn-vulkan',
+                        }
+                        cand_path = _find_ncnn_tool_binary(slot, bin_map[slot])
+                    elif slot == 'mpv_shaders':
+                        shaders_found = _find_mpv_shaders()
+                        cand_path = _find_mpv_binary() or (shaders_found[0] if shaders_found else None)
                     elif slot in ('demucs', 'matchering'):
                         for entry_dir in (paths['binDir'], paths['appsDir']):
                             if os.path.isdir(entry_dir):
@@ -12526,6 +14108,11 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     for sid, s in existing_sources_by_id.items()
                     if isinstance(s.get('reversedCache'), dict)
                 }
+                existing_scaled2k_by_id = {
+                    sid: s.get('scaled2k')
+                    for sid, s in existing_sources_by_id.items()
+                    if isinstance(s.get('scaled2k'), dict)
+                }
                 if isinstance(payload.get('sources'), list):
                     merged_sources = []
                     for s in payload['sources']:
@@ -12565,6 +14152,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                                             rvc['cacheFile'] = os.path.basename(str(rvc['cacheFile']))
                                         next_rev[rk] = rvc
                             s_copy['reversedCache'] = next_rev
+                        if sid in existing_scaled2k_by_id:
+                            s_copy['scaled2k'] = dict(existing_scaled2k_by_id[sid])
                         merged_sources.append(s_copy)
                     merged['sources'] = merged_sources
                 else:
@@ -15269,6 +16858,62 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)})
 
+    def _handle_scale2k_source(self, proj_id, source_id):
+        if not ffmpeg_path:
+            self._drain_request_body()
+            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
+        paths_obj = get_project_paths(proj_id)
+        if not paths_obj:
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Invalid project id'})
+        try:
+            body = self.read_json_body()
+            if not isinstance(body, dict):
+                body = {}
+        except Exception:
+            body = {}
+        try:
+            project = read_project_json(paths_obj)
+            if not project:
+                return self.send_json(404, {'error': 'Project not found'})
+            normalize_project_data(project)
+            source = next((s for s in (project.get('sources') or []) if s.get('id') == source_id), None)
+            if not source:
+                return self.send_json(404, {'error': 'Source not found in project'})
+            if source.get('mediaType') != 'video':
+                return self.send_json(400, {'error': 'Only video sources can be scaled to 2K'})
+            refresh_tool_binaries(reprobe_hw=False)
+            mode = str(body.get('mode') or '').strip().lower()
+            engine = str(body.get('engine') or 'nvidia_cuda').strip().lower()
+            job, status = enqueue_scale2k_job(proj_id, paths_obj, source, mode, engine)
+            if status == 'conflict':
+                return self.send_json(409, {'error': 'A 2K scaling job is already running for this source.'})
+            return self.send_json(202, {'job': job})
+        except ValueError as exc:
+            return self.send_json(400, {'error': str(exc)})
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)})
+
+    def _handle_cancel_scale2k(self, proj_id, job_id):
+        self._drain_request_body()
+        proc_to_stop = None
+        with scale2k_jobs_lock:
+            job = scale2k_jobs.get(job_id)
+            if not job or job.get('projectId') != proj_id:
+                return self.send_json(404, {'error': '2K scaling job not found'})
+            if job.get('status') not in ('queued', 'running'):
+                pub = {k: v for k, v in job.items() if k != 'inputPath'}
+                return self.send_json(200, {'ok': True, 'job': copy.deepcopy(pub)})
+            rt = scale2k_job_runtime.get(job_id)
+            if rt is not None:
+                rt['cancelEvent'].set()
+                proc_to_stop = rt.get('proc')
+            job['status'] = 'cancelled'
+            pub = {k: v for k, v in job.items() if k != 'inputPath'}
+        if proc_to_stop is not None:
+            _terminate_process_gracefully(proc_to_stop)
+        return self.send_json(200, {'ok': True, 'job': copy.deepcopy(pub)})
+
     def _handle_reverse_source(self, proj_id, source_id):
         if not ffmpeg_path:
             self._drain_request_body()
@@ -16108,6 +17753,7 @@ def init_runtime():
     sync_asset_to_public('magnet.png')
     _restore_stashed_local_tools_if_missing()
     threading.Thread(target=probe_hardware_encoders, daemon=True).start()
+    threading.Thread(target=_probe_upscaler_capabilities, daemon=True).start()
 
 
 def _open_browser_when_ready(url):

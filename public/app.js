@@ -333,6 +333,10 @@
     audioExtractionPromises: new Map(),
     activeInterpolations: new Map(), // `${sourceId}::${engine}` -> { jobId, sourceId, status, percent, engine }
     activeReversals: new Map(), // `${sourceId}::${cacheKey}` -> { jobId, sourceId, cacheKey, status, percent }
+    activeScale2kJobs: new Map(), // sourceId -> job
+    sourceContextSourceId: null,
+    upscale2kSourceId: null,
+    selectedUpscale2kEngine: 'nvidia_cuda',
     a0MenuOpen: false,
     fxMenuOpen: false,
     fxMenuTargetFrame: 0,
@@ -369,6 +373,22 @@
     interpStatusText: document.getElementById('interpStatusText'),
     reverseStatusBadge: document.getElementById('reverseStatusBadge'),
     reverseStatusText: document.getElementById('reverseStatusText'),
+    scale2kStatusBadge: document.getElementById('scale2kStatusBadge'),
+    scale2kStatusText: document.getElementById('scale2kStatusText'),
+    sourceContextMenu: document.getElementById('sourceContextMenu'),
+    sourceCtxHeader: document.getElementById('sourceCtxHeader'),
+    ctxSourceJumpTimelineBtn: document.getElementById('ctxSourceJumpTimelineBtn'),
+    ctxSourceScaleDivider: document.getElementById('ctxSourceScaleDivider'),
+    ctxSourceUpscale2kBtn: document.getElementById('ctxSourceUpscale2kBtn'),
+    ctxSourceDownscale2kBtn: document.getElementById('ctxSourceDownscale2kBtn'),
+    upscale2kModal: document.getElementById('upscale2kModal'),
+    upscale2kModalTitle: document.getElementById('upscale2kModalTitle'),
+    closeUpscale2kModalBtn: document.getElementById('closeUpscale2kModalBtn'),
+    upscale2kSourceInfo: document.getElementById('upscale2kSourceInfo'),
+    upscale2kEnginesList: document.getElementById('upscale2kEnginesList'),
+    upscale2kOpenToolsBtn: document.getElementById('upscale2kOpenToolsBtn'),
+    cancelUpscale2kBtn: document.getElementById('cancelUpscale2kBtn'),
+    confirmUpscale2kBtn: document.getElementById('confirmUpscale2kBtn'),
     interpQueuePopover: document.getElementById('interpQueuePopover'),
     closeInterpQueueBtn: document.getElementById('closeInterpQueueBtn'),
     interpQueueList: document.getElementById('interpQueueList'),
@@ -979,6 +999,11 @@
     toolsScriptChkMatchering: document.getElementById('toolsScriptChkMatchering'),
     toolsScriptChkRife: document.getElementById('toolsScriptChkRife'),
     toolsScriptChkPlugins: document.getElementById('toolsScriptChkPlugins'),
+    toolsScriptChkPytorchCuda: document.getElementById('toolsScriptChkPytorchCuda'),
+    toolsScriptChkRealesrgan: document.getElementById('toolsScriptChkRealesrgan'),
+    toolsScriptChkRealcugan: document.getElementById('toolsScriptChkRealcugan'),
+    toolsScriptChkWaifu2x: document.getElementById('toolsScriptChkWaifu2x'),
+    toolsScriptChkMpv: document.getElementById('toolsScriptChkMpv'),
     toolsAutoScriptPre: document.getElementById('toolsAutoScriptPre'),
     copyAutoScriptBtn: document.getElementById('copyAutoScriptBtn'),
     downloadAutoScriptBtn: document.getElementById('downloadAutoScriptBtn'),
@@ -3927,7 +3952,10 @@
     scheduleStaleAiMorphRegens();
     state.activeReversals.clear();
     syncReverseStatusBadgeUI();
+    state.activeScale2kJobs.clear();
+    syncScale2kStatusBadgeUI();
     ensureReversedVideoForClips((state.project.tracks?.track1 || []).filter((c) => c && c.reversed));
+    resumeProjectScale2kJobs();
   }
 
   function normalizeClientTag(rawTag) {
@@ -5373,9 +5401,16 @@
       if (!src.missing && (src.mediaType === 'video' || src.mediaType === 'audio')) {
         card.title =
           src.mediaType === 'video'
-            ? 'Click to preview video • Drag to add to timeline'
+            ? (inUse ? 'Click to preview • Right-click for Timeline / 2K options' : 'Click to preview video • Drag to add to timeline')
             : 'Click to preview audio • Drag to add to timeline';
         card.addEventListener('click', () => startSourcePreview(src.id));
+        if (src.mediaType === 'video' && inUse) {
+          card.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openSourceContextMenu(e, src);
+          });
+        }
       }
 
       const thumbBox = document.createElement('div');
@@ -5431,6 +5466,21 @@
       }
 
       if (src.mediaType === 'video') {
+        const activeS2k = state.activeScale2kJobs.get(src.id);
+        if (activeS2k && (activeS2k.status === 'queued' || activeS2k.status === 'running')) {
+          const sBadge = document.createElement('span');
+          sBadge.className = 'meta-badge scale2k-busy';
+          const spct = Math.max(0, Math.min(99, Math.round(Number(activeS2k.percent) || 0)));
+          sBadge.textContent = `2K ${spct}%`;
+          sBadge.title = `${activeS2k.mode === 'downscale' ? 'Downscaling' : 'Upscaling'} to 2K (${activeS2k.engine})`;
+          badges.appendChild(sBadge);
+        } else if (src.scaled2k && typeof src.scaled2k === 'object') {
+          const kBadge = document.createElement('span');
+          kBadge.className = 'meta-badge scaled-2k';
+          kBadge.textContent = '2K';
+          kBadge.title = `${src.scaled2k.mode === 'downscale' ? 'Downscaled' : 'Upscaled'} to ${src.width}×${src.height} (${src.scaled2k.engine || '2K'}) — original kept untouched`;
+          badges.appendChild(kBadge);
+        }
         const activeInterp = getActiveInterpJob(src.id);
         if (activeInterp && (activeInterp.status === 'queued' || activeInterp.status === 'running')) {
           const busyBadge = document.createElement('span');
@@ -5778,17 +5828,17 @@
       el.fsConfirmBtn.textContent = 'Relocate File';
       el.fsConfirmBtn.disabled = count !== 1;
     } else if (state.fsMode === 'tool_register') {
-      const isPluginDir = state.fsToolSlot === 'vst3_dir';
+      const isDirSlot = state.fsToolSlot === 'vst3_dir' || state.fsToolSlot === 'mpv_shaders' || state.fsToolSlot === 'pytorch_cuda';
       if (count === 1) {
         el.fsSelectionInfo.textContent = '1 item selected for tool registration';
         el.fsConfirmBtn.textContent = 'Register Selected';
         el.fsConfirmBtn.disabled = false;
-      } else if (isPluginDir) {
+      } else if (isDirSlot) {
         el.fsSelectionInfo.textContent = `Current folder: ${state.fsCurrentDir || ''}`;
         el.fsConfirmBtn.textContent = 'Use Current Folder';
         el.fsConfirmBtn.disabled = false;
       } else {
-        el.fsSelectionInfo.textContent = 'Select .exe/.cmd binary, archive, or .vst3 plugin';
+        el.fsSelectionInfo.textContent = 'Select .exe/.cmd binary, archive, shader, model, or .vst3 plugin';
         el.fsConfirmBtn.textContent = 'Register Tool';
         el.fsConfirmBtn.disabled = true;
       }
@@ -13940,6 +13990,302 @@
     state.a0MenuOpen = false;
   }
 
+  const UPSCALE_2K_ENGINE_STORAGE_KEY = 'gcut_w_upscale2k_engine';
+  const UPSCALE_2K_ENGINES_META = [
+    {
+      id: 'nvidia_cuda',
+      title: 'NVIDIA CUDA GPU (scale_cuda + CAS)',
+      desc: 'Blazing-fast hardware spatial upscaling on NVIDIA CUDA + NVENC (zero extra install).',
+    },
+    {
+      id: 'pytorch_cuda',
+      title: 'PyTorch CUDA AI (spandrel FP16)',
+      desc: 'Fastest Tensor Core FP16 AI upscaling — supports AnimeVideo v3, Real-ESRGAN, SPAN & custom .pth/.safetensors models.',
+    },
+    {
+      id: 'realesrgan',
+      title: 'Real-ESRGAN (realesrgan-ncnn-vulkan)',
+      desc: 'Sharp AI detail for animated & 3D cartoon video via Vulkan GPU.',
+    },
+    {
+      id: 'realcugan',
+      title: 'Real-CUGAN (realcugan-ncnn-vulkan)',
+      desc: 'Preserves smooth cartoon shading & gradients without over-sharpening (Vulkan GPU).',
+    },
+    {
+      id: 'waifu2x',
+      title: 'Waifu2x (waifu2x-ncnn-vulkan)',
+      desc: 'Conservative 2x Vulkan upscaling with gentle denoising for 2D line art.',
+    },
+    {
+      id: 'mpv_shaders',
+      title: 'GPU Shaders (FFmpeg libplacebo / mpv)',
+      desc: 'Near real-time Vulkan shader scaling (ewa_lanczos, Anime4K, FSRCNNX).',
+    },
+  ];
+  const activeScale2kPollers = new Set();
+
+  function closeSourceContextMenu() {
+    if (el.sourceContextMenu) el.sourceContextMenu.classList.add('hidden');
+    state.sourceContextSourceId = null;
+  }
+
+  function openSourceContextMenu(e, src) {
+    if (!el.sourceContextMenu || !src || src.mediaType !== 'video' || !isSourceUsedOnTimeline(src.id)) return;
+    closeA0MenuPopover();
+    closeFxMenuPopover();
+    closeTextMenuPopover();
+    closeVideoClipContextMenu();
+    closeAudioClipContextMenu();
+    closeFxClipContextMenu();
+    closeTextClipContextMenu();
+    state.sourceContextSourceId = src.id;
+    const w = Math.round(Number(src.width) || 0);
+    const h = Math.round(Number(src.height) || 0);
+    const canUp = w > 0 && h > 0 && w < 2560 && h < 1440;
+    const canDown = w > 2560 || h > 1440;
+    const isBusy = Boolean(state.activeScale2kJobs.get(src.id) && ['queued', 'running'].includes(state.activeScale2kJobs.get(src.id).status));
+    if (el.sourceCtxHeader) {
+      el.sourceCtxHeader.textContent = `${src.name} (${w}×${h})`;
+    }
+    if (el.ctxSourceUpscale2kBtn) {
+      el.ctxSourceUpscale2kBtn.classList.toggle('hidden', !canUp);
+      el.ctxSourceUpscale2kBtn.disabled = isBusy;
+    }
+    if (el.ctxSourceDownscale2kBtn) {
+      el.ctxSourceDownscale2kBtn.classList.toggle('hidden', !canDown);
+      el.ctxSourceDownscale2kBtn.disabled = isBusy;
+    }
+    if (el.ctxSourceScaleDivider) {
+      el.ctxSourceScaleDivider.classList.toggle('hidden', !canUp && !canDown);
+    }
+    el.sourceContextMenu.classList.remove('hidden');
+    const menuW = el.sourceContextMenu.offsetWidth || 190;
+    const menuH = el.sourceContextMenu.offsetHeight || 110;
+    el.sourceContextMenu.style.left = `${Math.max(8, Math.min(window.innerWidth - menuW - 8, e.clientX))}px`;
+    el.sourceContextMenu.style.top = `${Math.max(8, Math.min(window.innerHeight - menuH - 8, e.clientY))}px`;
+  }
+
+  function jumpTimelineToSource(sourceId) {
+    if (!state.project || !sourceId) return;
+    const t1 = state.project.tracks?.track1 || [];
+    const firstClip = t1.find((c) => c && c.sourceId === sourceId);
+    if (!firstClip) {
+      showToast('This video is no longer on the Track 1 timeline.', 'warn');
+      return;
+    }
+    if (state.previewSourceId) exitSourcePreview({ restorePreview: false });
+    state.playheadFrame = Math.max(0, Math.round(firstClip.timelineStartFrame || 0));
+    if (el.timelineScroll) {
+      el.timelineScroll.scrollLeft = Math.max(0, state.playheadFrame * state.pxPerFrame - 120);
+    }
+    updatePlayheadUI();
+    syncPreviewAtCurrentFrame();
+    renderAllTimelineClips();
+  }
+
+  function loadRememberedUpscale2kEngine() {
+    try {
+      const saved = String(localStorage.getItem(UPSCALE_2K_ENGINE_STORAGE_KEY) || '').trim();
+      if (UPSCALE_2K_ENGINES_META.some((m) => m.id === saved)) return saved;
+    } catch {}
+    return 'nvidia_cuda';
+  }
+
+  function saveRememberedUpscale2kEngine(eng) {
+    try { localStorage.setItem(UPSCALE_2K_ENGINE_STORAGE_KEY, String(eng || 'nvidia_cuda')); } catch {}
+  }
+
+  function closeUpscale2kModal() {
+    state.upscale2kSourceId = null;
+    if (el.upscale2kModal) el.upscale2kModal.classList.add('hidden');
+  }
+
+  function renderUpscale2kEngines() {
+    if (!el.upscale2kEnginesList) return;
+    const upscalers = state.systemStatus?.upscalers || {};
+    el.upscale2kEnginesList.innerHTML = '';
+    let chosen = state.selectedUpscale2kEngine || loadRememberedUpscale2kEngine();
+    const chosenAvail = Boolean(upscalers[chosen]?.available);
+    if (!chosenAvail) {
+      const firstAvail = UPSCALE_2K_ENGINES_META.find((m) => Boolean(upscalers[m.id]?.available));
+      if (firstAvail) chosen = firstAvail.id;
+    }
+    state.selectedUpscale2kEngine = chosen;
+    let selectedAvailable = false;
+
+    for (const meta of UPSCALE_2K_ENGINES_META) {
+      const st = upscalers[meta.id] || { available: false, detail: 'Not installed — configure in Tools Setup' };
+      const avail = Boolean(st.available);
+      const isSelected = state.selectedUpscale2kEngine === meta.id;
+      if (isSelected && avail) selectedAvailable = true;
+
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `upscale2k-engine-card${isSelected ? ' selected' : ''}${avail ? '' : ' unavailable'}`;
+      card.dataset.upscaleEngine = meta.id;
+      card.disabled = !avail;
+      card.innerHTML = `
+        <div class="upscale2k-engine-main">
+          <div class="upscale2k-engine-title">${escapeHtml(meta.title)}</div>
+          <div class="upscale2k-engine-desc">${escapeHtml(meta.desc)}</div>
+          <div class="upscale2k-engine-detail">${escapeHtml(st.detail || '')}</div>
+        </div>
+        <span class="upscale2k-status-pill ${avail ? 'ready' : 'missing'}">${avail ? 'Ready' : 'Not Installed'}</span>
+      `;
+      card.onclick = () => {
+        if (!avail) return;
+        state.selectedUpscale2kEngine = meta.id;
+        saveRememberedUpscale2kEngine(meta.id);
+        renderUpscale2kEngines();
+      };
+      el.upscale2kEnginesList.appendChild(card);
+    }
+
+    if (el.confirmUpscale2kBtn) {
+      el.confirmUpscale2kBtn.disabled = !selectedAvailable || !state.upscale2kSourceId;
+    }
+  }
+
+  async function openUpscale2kModal(src) {
+    if (!src || !el.upscale2kModal) return;
+    state.upscale2kSourceId = src.id;
+    state.selectedUpscale2kEngine = loadRememberedUpscale2kEngine();
+    const w = Math.round(Number(src.width) || 0);
+    const h = Math.round(Number(src.height) || 0);
+    const sc = Math.min(2560 / Math.max(1, w), 1440 / Math.max(1, h));
+    const tw = Math.min(2560, Math.max(2, Math.round((w * sc) / 2) * 2));
+    const th = Math.min(1440, Math.max(2, Math.round((h * sc) / 2) * 2));
+    if (el.upscale2kSourceInfo) {
+      el.upscale2kSourceInfo.textContent = `${src.name} • ${w}×${h} → ${tw}×${th} (2K) • Original file is kept untouched on disk; project switches to the 2K copy.`;
+    }
+    renderUpscale2kEngines();
+    el.upscale2kModal.classList.remove('hidden');
+    await refreshSystemStatusSnapshot();
+    if (state.upscale2kSourceId === src.id) renderUpscale2kEngines();
+  }
+
+  function syncScale2kStatusBadgeUI() {
+    if (!el.scale2kStatusBadge || !el.scale2kStatusText) return;
+    const jobs = Array.from(state.activeScale2kJobs.values()).filter((j) => j && (j.status === 'queued' || j.status === 'running'));
+    if (jobs.length === 0) {
+      el.scale2kStatusBadge.classList.add('hidden');
+      return;
+    }
+    const active = jobs.find((j) => j.status === 'running') || jobs[0];
+    const pct = Math.max(0, Math.min(99, Math.round(Number(active.percent) || 0)));
+    el.scale2kStatusText.textContent = `2K ${pct}%`;
+    el.scale2kStatusBadge.title = `${active.mode === 'downscale' ? 'Downscaling' : 'Upscaling'} to 2K (${active.engine}) — click to cancel`;
+    el.scale2kStatusBadge.classList.remove('hidden');
+  }
+
+  async function resumeProjectScale2kJobs() {
+    if (!state.project) return;
+    const projectId = state.project.id;
+    try {
+      const data = await apiJson(`/api/projects/${encodeURIComponent(projectId)}/scale-2k`);
+      for (const job of data?.jobs || []) {
+        if (job && job.sourceId && (job.status === 'queued' || job.status === 'running')) {
+          state.activeScale2kJobs.set(job.sourceId, job);
+          pollScale2kJob(projectId, job.sourceId, job.id);
+        }
+      }
+      syncScale2kStatusBadgeUI();
+      renderSourcesList();
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function pollScale2kJob(projectId, sourceId, jobId) {
+    if (activeScale2kPollers.has(jobId)) return;
+    activeScale2kPollers.add(jobId);
+    (async () => {
+      try {
+        while (state.project && state.project.id === projectId) {
+          await new Promise((r) => setTimeout(r, 600));
+          const data = await apiJson(`/api/projects/${encodeURIComponent(projectId)}/scale-2k/${encodeURIComponent(jobId)}`);
+          const j = data?.job;
+          if (!j) break;
+          state.activeScale2kJobs.set(sourceId, j);
+          syncScale2kStatusBadgeUI();
+          renderSourcesList();
+          if (j.status === 'completed') {
+            state.activeScale2kJobs.delete(sourceId);
+            syncScale2kStatusBadgeUI();
+            if (j.project && state.project && state.project.id === projectId) {
+              state.project = normalizeProjectModel(j.project);
+            }
+            try { releaseProjectMediaHandles(sourceId); } catch {}
+            ['A', 'B'].forEach((slot) => {
+              const st = state.slotState[slot];
+              if (st && st.sourceId === sourceId) {
+                st.streamUrl = null;
+                st.sourceId = null;
+              }
+            });
+            renderSourcesList();
+            renderTimelineAndInspector();
+            syncPreviewAtCurrentFrame();
+            showToast(
+              `${j.mode === 'downscale' ? 'Downscaled' : 'Upscaled'} to ${j.targetWidth}×${j.targetHeight} (2K) — original file kept untouched!`,
+              'success'
+            );
+            const updatedSrc = getSourceById(sourceId);
+            if (updatedSrc && getProjectTargetFps() === 48 && !isSourceNatively48(updatedSrc)) {
+              ensureSourceInterpolated48(sourceId, getProjectInterpEngine());
+            }
+            const revClips = (state.project?.tracks?.track1 || []).filter((c) => c && c.sourceId === sourceId && c.reversed);
+            if (revClips.length > 0) ensureReversedVideoForClips(revClips);
+            break;
+          }
+          if (j.status === 'failed' || j.status === 'cancelled') {
+            state.activeScale2kJobs.delete(sourceId);
+            syncScale2kStatusBadgeUI();
+            renderSourcesList();
+            if (j.status === 'failed') {
+              showToast(`2K scaling failed: ${j.error || 'Unknown error'}`, 'error');
+            } else {
+              showToast('2K scaling cancelled.', 'info');
+            }
+            break;
+          }
+        }
+      } catch (err) {
+        state.activeScale2kJobs.delete(sourceId);
+        syncScale2kStatusBadgeUI();
+        renderSourcesList();
+        showToast(err.message, 'error');
+      } finally {
+        activeScale2kPollers.delete(jobId);
+      }
+    })();
+  }
+
+  async function startSourceScale2k(sourceId, mode, engine = 'nvidia_cuda') {
+    if (!state.project || !sourceId) return;
+    const projectId = state.project.id;
+    try {
+      const res = await apiJson(
+        `/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/scale-2k`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode, engine }),
+        }
+      );
+      if (res?.job) {
+        state.activeScale2kJobs.set(sourceId, res.job);
+        syncScale2kStatusBadgeUI();
+        renderSourcesList();
+        showToast(`Started ${mode === 'downscale' ? 'Downscale' : 'Upscale'} to 2K (${engine})...`, 'info');
+        pollScale2kJob(projectId, sourceId, res.job.id);
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
   function closeVideoClipContextMenu() {
     if (el.videoClipContextMenu) el.videoClipContextMenu.classList.add('hidden');
     state.videoContextClipId = null;
@@ -16833,27 +17179,47 @@
       ? `${safeToolId}.exe`
       : safeToolId === 'rife'
         ? 'rife-ncnn-vulkan.exe'
-        : leaf.replace(/\.(zip|7z|tar\.gz|tgz|tar\.xz|tar\.bz2|tar)$/i, '') || safeToolId;
-    const binFileQ = psSingleQuote(`${binDir}\\${targetBinName}`);
+        : safeToolId === 'realesrgan'
+          ? 'realesrgan-ncnn-vulkan.exe'
+          : safeToolId === 'realcugan'
+            ? 'realcugan-ncnn-vulkan.exe'
+            : safeToolId === 'waifu2x'
+              ? 'waifu2x-ncnn-vulkan.exe'
+              : leaf.replace(/\.(zip|7z|tar\.gz|tgz|tar\.xz|tar\.bz2|tar)$/i, '') || safeToolId;
+    const isNcnnUpscaler = safeToolId === 'realesrgan' || safeToolId === 'realcugan' || safeToolId === 'waifu2x';
+    const destSubDir = isNcnnUpscaler ? `${binDir}\\${safeToolId}` : binDir;
+    const destSubDirQ = psSingleQuote(destSubDir);
+    const binFileQ = psSingleQuote(`${destSubDir}\\${targetBinName}`);
+    const shadersDirQ = psSingleQuote(`${baseDir}\\shaders`);
+    const ptModelsDirQ = psSingleQuote(`${baseDir}\\models\\pytorch`);
     const vst3FileQ = psSingleQuote(`${vst3Dir}\\${leaf}`);
     const header = `# Windows x64 PowerShell manual install for ${safeToolId} - click "Re-verify Tool" in gCut-W afterward`;
     const rifeExtraCopy = safeToolId === 'rife'
       ? `\nGet-ChildItem -Path $tmp -Recurse -Filter *.dll | Copy-Item -Destination ${binDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Directory -Filter "rife-*" | Where-Object { (Get-ChildItem $_.FullName -Filter *.param -File -ErrorAction SilentlyContinue) -and (Get-ChildItem $_.FullName -Filter *.bin -File -ErrorAction SilentlyContinue) } | ForEach-Object { Copy-Item $_.FullName (Join-Path ${binDirQ} $_.Name) -Recurse -Force }`
       : '';
+    const ncnnExtraCopy = isNcnnUpscaler
+      ? `\nGet-ChildItem -Path $tmp -Recurse -Filter *.dll | Copy-Item -Destination ${destSubDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Directory -Filter "model*" | Where-Object { (Get-ChildItem $_.FullName -Filter *.param -File -ErrorAction SilentlyContinue) -and (Get-ChildItem $_.FullName -Filter *.bin -File -ErrorAction SilentlyContinue) } | ForEach-Object { Copy-Item $_.FullName (Join-Path ${destSubDirQ} $_.Name) -Recurse -Force }`
+      : '';
 
+    if (safeToolId === 'mpv_shaders' && low.endsWith('.glsl')) {
+      return `${header}\nNew-Item -ItemType Directory -Force -Path ${shadersDirQ} | Out-Null\nCopy-Item -LiteralPath ${srcExpr} -Destination (Join-Path ${shadersDirQ} ${psSingleQuote(leaf)}) -Force`;
+    }
+    if (safeToolId === 'pytorch_cuda' && /\.(pth|pt|safetensors|ckpt)$/i.test(low)) {
+      return `${header}\nNew-Item -ItemType Directory -Force -Path ${ptModelsDirQ} | Out-Null\nCopy-Item -LiteralPath ${srcExpr} -Destination (Join-Path ${ptModelsDirQ} ${psSingleQuote(leaf)}) -Force`;
+    }
     if (low.endsWith('.zip')) {
-      return `${header}\nNew-Item -ItemType Directory -Force -Path ${binDirQ}, ${vst3DirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\nExpand-Archive -LiteralPath ${srcExpr} -DestinationPath $tmp -Force\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${binDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Filter *.vst3 | Copy-Item -Destination ${vst3DirQ} -Recurse -Force${rifeExtraCopy}\nRemove-Item -Recurse -Force $tmp`;
+      return `${header}\nNew-Item -ItemType Directory -Force -Path ${destSubDirQ}, ${vst3DirQ}, ${shadersDirQ}, ${ptModelsDirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\nExpand-Archive -LiteralPath ${srcExpr} -DestinationPath $tmp -Force\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${destSubDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Filter *.glsl | Copy-Item -Destination ${shadersDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Include *.pth,*.safetensors,*.ckpt | Copy-Item -Destination ${ptModelsDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Filter *.vst3 | Copy-Item -Destination ${vst3DirQ} -Recurse -Force${rifeExtraCopy}${ncnnExtraCopy}\nRemove-Item -Recurse -Force $tmp`;
     }
     if (low.endsWith('.7z')) {
-      return `${header}\nNew-Item -ItemType Directory -Force -Path ${binDirQ}, ${vst3DirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\n7z x -y "-o$tmp" ${srcExpr}\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${binDirQ} -Force${rifeExtraCopy}\nRemove-Item -Recurse -Force $tmp`;
+      return `${header}\nNew-Item -ItemType Directory -Force -Path ${destSubDirQ}, ${vst3DirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\n7z x -y "-o$tmp" ${srcExpr}\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${destSubDirQ} -Force${rifeExtraCopy}${ncnnExtraCopy}\nRemove-Item -Recurse -Force $tmp`;
     }
     if (/\.(tar\.gz|tgz|tar\.xz|tar\.bz2|tar)$/i.test(low)) {
-      return `${header}\nNew-Item -ItemType Directory -Force -Path ${binDirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\nNew-Item -ItemType Directory -Force -Path $tmp | Out-Null\ntar -xf ${srcExpr} -C $tmp\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${binDirQ} -Force\nRemove-Item -Recurse -Force $tmp`;
+      return `${header}\nNew-Item -ItemType Directory -Force -Path ${destSubDirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\nNew-Item -ItemType Directory -Force -Path $tmp | Out-Null\ntar -xf ${srcExpr} -C $tmp\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${destSubDirQ} -Force\nRemove-Item -Recurse -Force $tmp`;
     }
     if (low.endsWith('.vst3')) {
       return `${header}\nNew-Item -ItemType Directory -Force -Path ${vst3DirQ} | Out-Null\nCopy-Item -LiteralPath ${srcExpr} -Destination ${vst3FileQ} -Recurse -Force`;
     }
-    return `${header}\nNew-Item -ItemType Directory -Force -Path ${binDirQ} | Out-Null\nCopy-Item -LiteralPath ${srcExpr} -Destination ${binFileQ} -Force`;
+    return `${header}\nNew-Item -ItemType Directory -Force -Path ${destSubDirQ} | Out-Null\nCopy-Item -LiteralPath ${srcExpr} -Destination ${binFileQ} -Force`;
   }
 
   function buildToolsInstallPs1Script(options, hostHw, localToolsDir = '.\\local_tools') {
@@ -16864,13 +17230,18 @@
     const wantMatchering = Boolean(opts.matchering);
     const wantRife = Boolean(opts.rife);
     const wantPlugins = Boolean(opts.plugins);
+    const wantPytorchCuda = Boolean(opts.pytorchCuda);
+    const wantRealesrgan = Boolean(opts.realesrgan);
+    const wantRealcugan = Boolean(opts.realcugan);
+    const wantWaifu2x = Boolean(opts.waifu2x);
+    const wantMpv = Boolean(opts.mpv);
     const rawLocalDir = String(localToolsDir || '.\\local_tools').trim().replace(/\//g, '\\') || '.\\local_tools';
     const safeDirQ = psSingleQuote(rawLocalDir);
     const gpuName = (hostHw && hostHw.nvidiaGpuName)
       ? String(hostHw.nvidiaGpuName).replace(/[\r\n]+/g, ' ').trim() || 'Auto-detect'
       : 'Auto-detect';
 
-    if (!wantFfmpeg && !wantDemucs && !wantMatchering && !wantRife && !wantPlugins) {
+    if (!wantFfmpeg && !wantDemucs && !wantMatchering && !wantRife && !wantPlugins && !wantPytorchCuda && !wantRealesrgan && !wantRealcugan && !wantWaifu2x && !wantMpv) {
       return [
         '#Requires -Version 5.1',
         '# Select at least one tool checkbox above to generate a Windows x64 PowerShell setup script.',
@@ -16947,7 +17318,7 @@
       lines.push('  }', '}', '');
     }
 
-    if (wantDemucs || wantMatchering) {
+    if (wantDemucs || wantMatchering || wantPytorchCuda) {
       lines.push(
         '# --- 2. Isolated Python 3.11 Virtual Environment (Windows x64) ---',
         'if (-not (Test-Path $VenvPy)) {',
@@ -17018,45 +17389,168 @@
 
     if (wantRife) {
       lines.push(
-        '# --- 5. RIFE AI & Real-ESRGAN (Vulkan Windows x64) ---',
-        '$TmpAI = Join-Path $env:TEMP ("gcut_w_ai_" + [guid]::NewGuid().ToString("N"))',
-        'New-Item -ItemType Directory -Force -Path $TmpAI | Out-Null',
+        '# --- 5. RIFE AI (Vulkan Windows x64 - 48 fps & AI Morph) ---',
+        '$TmpRife = Join-Path $env:TEMP ("gcut_w_rife_" + [guid]::NewGuid().ToString("N"))',
+        'New-Item -ItemType Directory -Force -Path $TmpRife | Out-Null',
         'try {',
         '  $RifeRel = Invoke-RestMethod -Uri "https://api.github.com/repos/nihui/rife-ncnn-vulkan/releases/latest" -Headers @{ "User-Agent" = "gCut-W-Installer" }',
         '  $RifeAsset = $RifeRel.assets | Where-Object { $_.name -match "windows" -and $_.name -match "\\.zip$" } | Select-Object -First 1',
         '  if ($RifeAsset) {',
         '    Write-Host ("Downloading " + $RifeAsset.name + "...") -ForegroundColor Cyan',
-        '    $RifeZip = Join-Path $TmpAI "rife.zip"',
+        '    $RifeZip = Join-Path $TmpRife "rife.zip"',
         '    Invoke-WebRequest -UseBasicParsing -Uri $RifeAsset.browser_download_url -OutFile $RifeZip',
-        '    $RifeOut = Join-Path $TmpAI "rife_out"',
+        '    $RifeOut = Join-Path $TmpRife "rife_out"',
         '    Expand-Archive -Path $RifeZip -DestinationPath $RifeOut -Force',
         '    $RifeExe = Get-ChildItem -Path $RifeOut -Recurse -Filter "rife-ncnn-vulkan.exe" | Select-Object -First 1',
         '    if ($RifeExe) {',
         '      Copy-Item $RifeExe.FullName (Join-Path $BinDir "rife-ncnn-vulkan.exe") -Force',
+        '      Get-ChildItem -Path $RifeExe.Directory.FullName -Filter "*.dll" | Copy-Item -Destination $BinDir -Force',
         '      $ModelDirs = Get-ChildItem -Path $RifeExe.Directory.FullName -Directory | Where-Object { $_.Name -match "^rife" }',
         '      foreach ($md in $ModelDirs) { Copy-Item $md.FullName (Join-Path $BinDir $md.Name) -Recurse -Force }',
         '    }',
         '  }',
+        '} finally {',
+        '  Remove-Item -Recurse -Force $TmpRife -ErrorAction SilentlyContinue',
+        '}',
+        ''
+      );
+    }
+
+    if (wantPytorchCuda) {
+      lines.push(
+        '# --- 5B. PyTorch CUDA AI 2K Upscaler (spandrel FP16 + AnimeVideo v3) ---',
+        '$PtHasCuda = $false',
+        'try { & $VenvPy -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" 2>$null; if ($LASTEXITCODE -eq 0) { $PtHasCuda = $true } } catch {}',
+        'if (-not $PtHasCuda) {',
+        '  if (Test-HasNvidiaGpu) {',
+        '    Write-Host "Installing PyTorch CUDA 12.1 into $VenvDir..." -ForegroundColor Green',
+        '    & $VenvPy -m pip install "numpy==1.26.4" torch torchvision --index-url https://download.pytorch.org/whl/cu121',
+        '  } else {',
+        '    Write-Host "No NVIDIA GPU detected - skipping CUDA PyTorch install." -ForegroundColor Yellow',
+        '  }',
+        '} else {',
+        '  Write-Host "Existing CUDA-enabled PyTorch detected in $VenvDir - keeping it." -ForegroundColor Green',
+        '}',
+        '& $VenvPy -m pip install --prefer-binary "numpy==1.26.4" pillow spandrel',
+        '$PtModelsDir = Join-Path $LocalToolsDir "models\\pytorch"',
+        'New-Item -ItemType Directory -Force -Path $PtModelsDir | Out-Null',
+        '$AnimeModelPath = Join-Path $PtModelsDir "realesr-animevideov3.pth"',
+        'if (-not (Test-Path $AnimeModelPath)) {',
+        '  Write-Host "Downloading realesr-animevideov3.pth..." -ForegroundColor Cyan',
+        '  Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth" -OutFile $AnimeModelPath',
+        '}',
+        '& $VenvPy -c "import torch, spandrel, PIL; print(\'PyTorch CUDA AI ready | CUDA:\', torch.cuda.is_available(), \'| torch:\', torch.__version__)"',
+        ''
+      );
+    }
+
+    if (wantRealesrgan) {
+      lines.push(
+        '# --- 5C. Real-ESRGAN 2K Upscaler (realesrgan-ncnn-vulkan) ---',
+        '$TmpEsr = Join-Path $env:TEMP ("gcut_w_esr_" + [guid]::NewGuid().ToString("N"))',
+        'New-Item -ItemType Directory -Force -Path $TmpEsr | Out-Null',
+        'try {',
         '  $EsrRel = Invoke-RestMethod -Uri "https://api.github.com/repos/xinntao/Real-ESRGAN/releases/latest" -Headers @{ "User-Agent" = "gCut-W-Installer" }',
         '  $EsrAsset = $EsrRel.assets | Where-Object { $_.name -match "realesrgan-ncnn-vulkan" -and $_.name -match "windows" -and $_.name -match "\\.zip$" } | Select-Object -First 1',
         '  if ($EsrAsset) {',
         '    Write-Host ("Downloading " + $EsrAsset.name + "...") -ForegroundColor Cyan',
-        '    $EsrZip = Join-Path $TmpAI "esr.zip"',
+        '    $EsrZip = Join-Path $TmpEsr "esr.zip"',
         '    Invoke-WebRequest -UseBasicParsing -Uri $EsrAsset.browser_download_url -OutFile $EsrZip',
-        '    $EsrOut = Join-Path $TmpAI "esr_out"',
+        '    $EsrOut = Join-Path $TmpEsr "esr_out"',
         '    Expand-Archive -Path $EsrZip -DestinationPath $EsrOut -Force',
+        '    $EsrDir = Join-Path $BinDir "realesrgan"',
+        '    New-Item -ItemType Directory -Force -Path $EsrDir | Out-Null',
         '    $EsrExe = Get-ChildItem -Path $EsrOut -Recurse -Filter "realesrgan-ncnn-vulkan.exe" | Select-Object -First 1',
         '    if ($EsrExe) {',
-        '      Copy-Item $EsrExe.FullName (Join-Path $BinDir "realesrgan-ncnn-vulkan.exe") -Force',
+        '      Copy-Item $EsrExe.FullName (Join-Path $EsrDir "realesrgan-ncnn-vulkan.exe") -Force',
+        '      Get-ChildItem -Path $EsrExe.Directory.FullName -Filter "*.dll" | Copy-Item -Destination $EsrDir -Force',
         '      $EsrModels = Join-Path $EsrExe.Directory.FullName "models"',
-        '      if (Test-Path $EsrModels) { Copy-Item $EsrModels (Join-Path $BinDir "models") -Recurse -Force }',
+        '      if (Test-Path $EsrModels) { Copy-Item $EsrModels (Join-Path $EsrDir "models") -Recurse -Force }',
         '    }',
         '  }',
         '} finally {',
-        '  Remove-Item -Recurse -Force $TmpAI -ErrorAction SilentlyContinue',
+        '  Remove-Item -Recurse -Force $TmpEsr -ErrorAction SilentlyContinue',
         '}',
         ''
       );
+    }
+
+    if (wantRealcugan) {
+      lines.push(
+        '# --- 5D. Real-CUGAN 2K Upscaler (realcugan-ncnn-vulkan) ---',
+        '$TmpCug = Join-Path $env:TEMP ("gcut_w_cug_" + [guid]::NewGuid().ToString("N"))',
+        'New-Item -ItemType Directory -Force -Path $TmpCug | Out-Null',
+        'try {',
+        '  $CugRel = Invoke-RestMethod -Uri "https://api.github.com/repos/nihui/realcugan-ncnn-vulkan/releases/latest" -Headers @{ "User-Agent" = "gCut-W-Installer" }',
+        '  $CugAsset = $CugRel.assets | Where-Object { $_.name -match "windows" -and $_.name -match "\\.zip$" } | Select-Object -First 1',
+        '  if ($CugAsset) {',
+        '    Write-Host ("Downloading " + $CugAsset.name + "...") -ForegroundColor Cyan',
+        '    $CugZip = Join-Path $TmpCug "cug.zip"',
+        '    Invoke-WebRequest -UseBasicParsing -Uri $CugAsset.browser_download_url -OutFile $CugZip',
+        '    $CugOut = Join-Path $TmpCug "cug_out"',
+        '    Expand-Archive -Path $CugZip -DestinationPath $CugOut -Force',
+        '    $CugDir = Join-Path $BinDir "realcugan"',
+        '    New-Item -ItemType Directory -Force -Path $CugDir | Out-Null',
+        '    $CugExe = Get-ChildItem -Path $CugOut -Recurse -Filter "realcugan-ncnn-vulkan.exe" | Select-Object -First 1',
+        '    if ($CugExe) {',
+        '      Copy-Item $CugExe.FullName (Join-Path $CugDir "realcugan-ncnn-vulkan.exe") -Force',
+        '      Get-ChildItem -Path $CugExe.Directory.FullName -Filter "*.dll" | Copy-Item -Destination $CugDir -Force',
+        '      Get-ChildItem -Path $CugExe.Directory.FullName -Directory -Filter "models-*" | ForEach-Object { Copy-Item $_.FullName (Join-Path $CugDir $_.Name) -Recurse -Force }',
+        '    }',
+        '  }',
+        '} finally {',
+        '  Remove-Item -Recurse -Force $TmpCug -ErrorAction SilentlyContinue',
+        '}',
+        ''
+      );
+    }
+
+    if (wantWaifu2x) {
+      lines.push(
+        '# --- 5E. Waifu2x 2K Upscaler (waifu2x-ncnn-vulkan) ---',
+        '$TmpW2x = Join-Path $env:TEMP ("gcut_w_w2x_" + [guid]::NewGuid().ToString("N"))',
+        'New-Item -ItemType Directory -Force -Path $TmpW2x | Out-Null',
+        'try {',
+        '  $W2xRel = Invoke-RestMethod -Uri "https://api.github.com/repos/nihui/waifu2x-ncnn-vulkan/releases/latest" -Headers @{ "User-Agent" = "gCut-W-Installer" }',
+        '  $W2xAsset = $W2xRel.assets | Where-Object { $_.name -match "windows" -and $_.name -match "\\.zip$" } | Select-Object -First 1',
+        '  if ($W2xAsset) {',
+        '    Write-Host ("Downloading " + $W2xAsset.name + "...") -ForegroundColor Cyan',
+        '    $W2xZip = Join-Path $TmpW2x "w2x.zip"',
+        '    Invoke-WebRequest -UseBasicParsing -Uri $W2xAsset.browser_download_url -OutFile $W2xZip',
+        '    $W2xOut = Join-Path $TmpW2x "w2x_out"',
+        '    Expand-Archive -Path $W2xZip -DestinationPath $W2xOut -Force',
+        '    $W2xDir = Join-Path $BinDir "waifu2x"',
+        '    New-Item -ItemType Directory -Force -Path $W2xDir | Out-Null',
+        '    $W2xExe = Get-ChildItem -Path $W2xOut -Recurse -Filter "waifu2x-ncnn-vulkan.exe" | Select-Object -First 1',
+        '    if ($W2xExe) {',
+        '      Copy-Item $W2xExe.FullName (Join-Path $W2xDir "waifu2x-ncnn-vulkan.exe") -Force',
+        '      Get-ChildItem -Path $W2xExe.Directory.FullName -Filter "*.dll" | Copy-Item -Destination $W2xDir -Force',
+        '      Get-ChildItem -Path $W2xExe.Directory.FullName -Directory -Filter "models-*" | ForEach-Object { Copy-Item $_.FullName (Join-Path $W2xDir $_.Name) -Recurse -Force }',
+        '    }',
+        '  }',
+        '} finally {',
+        '  Remove-Item -Recurse -Force $TmpW2x -ErrorAction SilentlyContinue',
+        '}',
+        ''
+      );
+    }
+
+    if (wantMpv) {
+      lines.push(
+        '# --- 5F. mpv + GLSL Shaders (Anime4K / FSRCNNX) ---',
+        '$ShadersDir = Join-Path $LocalToolsDir "shaders"',
+        'New-Item -ItemType Directory -Force -Path $ShadersDir | Out-Null',
+        'Write-Host "FFmpeg libplacebo works out of the box when using Gyan.dev full FFmpeg. Shaders folder ready: $ShadersDir" -ForegroundColor Green'
+      );
+      if (mode === 'winget') {
+        lines.push(
+          'if (Get-Command winget -ErrorAction SilentlyContinue) {',
+          '  Write-Host "Installing mpv via winget (optional)..." -ForegroundColor Cyan',
+          '  winget install --id mpv-player.mpv -e --accept-source-agreements --accept-package-agreements',
+          '}'
+        );
+      }
+      lines.push('');
     }
 
     if (wantPlugins) {
@@ -17207,6 +17701,55 @@
         accept: '.vst3,.zip,.7z',
         hint: 'Optional (Master Audio built-in DSP works without VST3): drop a .zip/.7z or single-file .vst3, or click Browse Disk to select a .vst3 folder bundle or C:\\Program Files\\Common Files\\VST3.',
       },
+      {
+        id: 'nvidia_cuda',
+        title: 'NVIDIA CUDA GPU (scale_cuda + CAS)',
+        required: false,
+        section: 'upscalers',
+        builtIn: true,
+        accept: '*',
+        hint: 'Built-in via FFmpeg CUDA hardware filters + NVENC. Works immediately with zero extra installation on NVIDIA GPUs.',
+      },
+      {
+        id: 'pytorch_cuda',
+        title: 'PyTorch CUDA AI (spandrel FP16)',
+        required: false,
+        section: 'upscalers',
+        accept: '.pth,.pt,.safetensors,.ckpt,.zip',
+        hint: 'Optional (fastest Tensor Core FP16 AI): drop .pth/.safetensors models (e.g. realesr-animevideov3.pth, SPAN, Real-ESRGAN, 4x-UltraSharp) and run the PyTorch CUDA AI installer checkbox below.',
+      },
+      {
+        id: 'realesrgan',
+        title: 'Real-ESRGAN (2K Upscaler)',
+        required: false,
+        section: 'upscalers',
+        accept: '.exe,.zip,.7z,.py,*',
+        hint: 'Optional: realesrgan-ncnn-vulkan.exe + sibling models/ folder (realesr-animevideov3 recommended for cartoons).',
+      },
+      {
+        id: 'realcugan',
+        title: 'Real-CUGAN (2K Upscaler)',
+        required: false,
+        section: 'upscalers',
+        accept: '.exe,.zip,.7z,.py,*',
+        hint: 'Optional: realcugan-ncnn-vulkan.exe + sibling models-pro/ or models-se/ folder.',
+      },
+      {
+        id: 'waifu2x',
+        title: 'Waifu2x (2K Upscaler)',
+        required: false,
+        section: 'upscalers',
+        accept: '.exe,.zip,.7z,.py,*',
+        hint: 'Optional: waifu2x-ncnn-vulkan.exe + sibling models-cunet/ or models-upconv_7_* folder.',
+      },
+      {
+        id: 'mpv_shaders',
+        title: 'GPU Shaders (FFmpeg libplacebo / mpv)',
+        required: false,
+        section: 'upscalers',
+        accept: '.glsl,.exe,.zip,.7z,*',
+        hint: 'Optional: Drop Anime4K / FSRCNNX .glsl shaders or register mpv.exe. FFmpeg libplacebo works automatically when available.',
+      },
     ];
   }
 
@@ -17316,8 +17859,16 @@
     const tools = reg.tools || {};
     const slotsMeta = getToolSlotsMeta(hw);
     el.toolsSlotsList.innerHTML = '';
+    let addedUpscalerDivider = false;
 
     for (const meta of slotsMeta) {
+      if (meta.section === 'upscalers' && !addedUpscalerDivider) {
+        addedUpscalerDivider = true;
+        const div = document.createElement('div');
+        div.className = 'tools-section-divider';
+        div.innerHTML = '<span class="material-symbols-rounded">auto_awesome</span><span>Video Upscalers (2K)</span>';
+        el.toolsSlotsList.appendChild(div);
+      }
       const entry = tools[meta.id] || {};
       const card = document.createElement('div');
       card.className = 'tool-slot-card';
@@ -17332,8 +17883,16 @@
         badgeLabel = `Rosetta 2 (${entry.arch || 'x86_64'})`;
       } else if (entry.verified) {
         badgeClass = 'verified';
-        badgeLabel = `Registered & Verified (${entry.arch || 'ok'})`;
+        badgeLabel = meta.builtIn ? `Ready (${entry.arch || 'cuda'})` : `Registered & Verified (${entry.arch || 'ok'})`;
       }
+
+      const dropHint = meta.id === 'vst3_dir'
+        ? 'Drop .zip/.7z archive or single-file .vst3 — for .vst3 folders click Browse Disk'
+        : meta.id === 'pytorch_cuda'
+          ? 'Drop .pth / .pt / .safetensors / .ckpt model or .zip archive — or click to pick'
+          : meta.id === 'mpv_shaders'
+            ? 'Drop .glsl shader, mpv.exe, or .zip archive — or click to pick'
+            : 'Drop archive (.zip/.7z), .exe/.cmd, or .vst3 here — or click to pick';
 
       card.innerHTML = `
         <div class="tool-slot-head">
@@ -17347,58 +17906,61 @@
         ${entry.path ? `<div class="tool-meta-path" title="${escapeHtml(entry.path)}">${escapeHtml(entry.path)}${entry.version ? ` • ${escapeHtml(entry.version)}` : ''}</div>` : ''}
         ${entry.warning ? `<div class="tool-warn-line">${escapeHtml(entry.warning)}</div>` : ''}
         ${entry.error ? `<div class="tool-error-line">${escapeHtml(entry.error)}</div>` : ''}
-        <div class="tool-dropzone" tabindex="0">
+        ${meta.builtIn ? '' : `<div class="tool-dropzone" tabindex="0">
           <span class="material-symbols-rounded">upload_file</span>
-          <span>${meta.id === 'vst3_dir' ? 'Drop .zip/.7z archive or single-file .vst3 — for .vst3 folders click Browse Disk' : 'Drop archive (.zip/.7z), .exe/.cmd, or .vst3 here — or click to pick'}</span>
+          <span>${escapeHtml(dropHint)}</span>
           <input type="file" hidden />
-        </div>
+        </div>`}
         <div class="tool-slot-actions">
-          <button type="button" class="btn btn-outlined btn-xs tool-browse-btn">Browse Disk</button>
+          ${meta.builtIn ? '' : '<button type="button" class="btn btn-outlined btn-xs tool-browse-btn">Browse Disk</button>'}
           <button type="button" class="btn btn-tonal btn-xs tool-verify-btn">Re-verify</button>
-          ${entry.path && entry.source !== 'system' ? '<button type="button" class="btn btn-outlined btn-xs tool-remove-btn">Unregister</button>' : ''}
+          ${!meta.builtIn && entry.path && entry.source !== 'system' ? '<button type="button" class="btn btn-outlined btn-xs tool-remove-btn">Unregister</button>' : ''}
         </div>
       `;
 
       const dz = card.querySelector('.tool-dropzone');
-      const fileInput = dz.querySelector('input[type="file"]');
-      fileInput.accept = meta.accept;
-      dz.onclick = () => fileInput.click();
-      dz.onkeydown = (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
+      if (dz) {
+        const fileInput = dz.querySelector('input[type="file"]');
+        fileInput.accept = meta.accept;
+        dz.onclick = () => fileInput.click();
+        dz.onkeydown = (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            fileInput.click();
+          }
+        };
+        fileInput.onchange = () => {
+          if (fileInput.files && fileInput.files[0]) {
+            const f = fileInput.files[0];
+            showToolFallbackCommand(meta.id, f.name);
+            uploadToolFileForSlot(meta.id, f);
+            fileInput.value = '';
+          }
+        };
+        dz.addEventListener('dragover', (e) => {
           e.preventDefault();
-          fileInput.click();
-        }
-      };
-      fileInput.onchange = () => {
-        if (fileInput.files && fileInput.files[0]) {
-          const f = fileInput.files[0];
-          showToolFallbackCommand(meta.id, f.name);
-          uploadToolFileForSlot(meta.id, f);
-          fileInput.value = '';
-        }
-      };
-      dz.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        dz.classList.add('drag-over');
-      });
-      dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
-      dz.addEventListener('drop', (e) => {
-        e.preventDefault();
-        dz.classList.remove('drag-over');
-        const dtItem = e.dataTransfer?.items?.[0];
-        const entry = dtItem && typeof dtItem.webkitGetAsEntry === 'function' ? dtItem.webkitGetAsEntry() : null;
-        const f = e.dataTransfer?.files?.[0];
-        if (meta.id === 'vst3_dir' && (entry?.isDirectory || (f && f.size === 0 && f.name.toLowerCase().endsWith('.vst3')))) {
-          showToast("Windows .vst3 folder bundles can't be dragged into a browser directly — click 'Browse Disk' on this card to select the .vst3 folder (or zip it first).", 'warn');
-          return;
-        }
-        if (f) {
-          showToolFallbackCommand(meta.id, f.name);
-          uploadToolFileForSlot(meta.id, f);
-        }
-      });
+          dz.classList.add('drag-over');
+        });
+        dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
+        dz.addEventListener('drop', (e) => {
+          e.preventDefault();
+          dz.classList.remove('drag-over');
+          const dtItem = e.dataTransfer?.items?.[0];
+          const dropEntry = dtItem && typeof dtItem.webkitGetAsEntry === 'function' ? dtItem.webkitGetAsEntry() : null;
+          const f = e.dataTransfer?.files?.[0];
+          if (meta.id === 'vst3_dir' && (dropEntry?.isDirectory || (f && f.size === 0 && f.name.toLowerCase().endsWith('.vst3')))) {
+            showToast("Windows .vst3 folder bundles can't be dragged into a browser directly — click 'Browse Disk' on this card to select the .vst3 folder (or zip it first).", 'warn');
+            return;
+          }
+          if (f) {
+            showToolFallbackCommand(meta.id, f.name);
+            uploadToolFileForSlot(meta.id, f);
+          }
+        });
+      }
 
-      card.querySelector('.tool-browse-btn').onclick = () => openFsBrowser('tool_register', null, meta.id);
+      const browseBtn = card.querySelector('.tool-browse-btn');
+      if (browseBtn) browseBtn.onclick = () => openFsBrowser('tool_register', null, meta.id);
       card.querySelector('.tool-verify-btn').onclick = () => verifyToolsOnBackend(meta.id);
       const rmBtn = card.querySelector('.tool-remove-btn');
       if (rmBtn) rmBtn.onclick = () => removeRegisteredTool(meta.id);
@@ -17432,6 +17994,11 @@
         matchering: Boolean(el.toolsScriptChkMatchering?.checked),
         rife: Boolean(el.toolsScriptChkRife?.checked),
         plugins: Boolean(el.toolsScriptChkPlugins?.checked),
+        pytorchCuda: Boolean(el.toolsScriptChkPytorchCuda?.checked),
+        realesrgan: Boolean(el.toolsScriptChkRealesrgan?.checked),
+        realcugan: Boolean(el.toolsScriptChkRealcugan?.checked),
+        waifu2x: Boolean(el.toolsScriptChkWaifu2x?.checked),
+        mpv: Boolean(el.toolsScriptChkMpv?.checked),
       },
       hw,
       localDir
@@ -17451,6 +18018,9 @@
 
   function closeToolsSetupModal() {
     if (el.toolsSetupModal) el.toolsSetupModal.classList.add('hidden');
+    if (el.upscale2kModal && !el.upscale2kModal.classList.contains('hidden')) {
+      refreshSystemStatusSnapshot().then(() => renderUpscale2kEngines());
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -19947,7 +20517,7 @@
     el.fsConfirmBtn.onclick = async () => {
       const allowPluginFolder =
         state.fsMode === 'tool_register' &&
-        state.fsToolSlot === 'vst3_dir' &&
+        (state.fsToolSlot === 'vst3_dir' || state.fsToolSlot === 'mpv_shaders' || state.fsToolSlot === 'pytorch_cuda') &&
         Boolean(state.fsCurrentDir);
       if (state.fsSelectedPaths.length === 0 && !allowPluginFolder) return;
       if (state.fsMode !== 'png' && state.fsMode !== 'tool_register' && !state.project) return;
@@ -21398,6 +21968,9 @@
       if (state.videoContextClipId && !el.videoClipContextMenu.contains(e.target)) {
         closeVideoClipContextMenu();
       }
+      if (state.sourceContextSourceId && el.sourceContextMenu && !el.sourceContextMenu.contains(e.target)) {
+        closeSourceContextMenu();
+      }
       if (state.audioContextClipId && el.audioClipContextMenu && !el.audioClipContextMenu.contains(e.target)) {
         closeAudioClipContextMenu();
       }
@@ -22409,9 +22982,63 @@
       el.toolsScriptChkMatchering,
       el.toolsScriptChkRife,
       el.toolsScriptChkPlugins,
+      el.toolsScriptChkPytorchCuda,
+      el.toolsScriptChkRealesrgan,
+      el.toolsScriptChkRealcugan,
+      el.toolsScriptChkWaifu2x,
+      el.toolsScriptChkMpv,
     ].forEach((chk) => {
       if (chk) chk.onchange = renderToolsAutoScript;
     });
+    if (el.ctxSourceJumpTimelineBtn) {
+      el.ctxSourceJumpTimelineBtn.onclick = () => {
+        const sid = state.sourceContextSourceId;
+        closeSourceContextMenu();
+        jumpTimelineToSource(sid);
+      };
+    }
+    if (el.ctxSourceUpscale2kBtn) {
+      el.ctxSourceUpscale2kBtn.onclick = () => {
+        const sid = state.sourceContextSourceId;
+        closeSourceContextMenu();
+        const src = getSourceById(sid);
+        if (src) openUpscale2kModal(src);
+      };
+    }
+    if (el.ctxSourceDownscale2kBtn) {
+      el.ctxSourceDownscale2kBtn.onclick = () => {
+        const sid = state.sourceContextSourceId;
+        closeSourceContextMenu();
+        if (sid) startSourceScale2k(sid, 'downscale', 'ffmpeg');
+      };
+    }
+    if (el.closeUpscale2kModalBtn) el.closeUpscale2kModalBtn.onclick = closeUpscale2kModal;
+    if (el.cancelUpscale2kBtn) el.cancelUpscale2kBtn.onclick = closeUpscale2kModal;
+    if (el.upscale2kOpenToolsBtn) {
+      el.upscale2kOpenToolsBtn.onclick = () => openToolsSetupModal();
+    }
+    if (el.confirmUpscale2kBtn) {
+      el.confirmUpscale2kBtn.onclick = () => {
+        const sid = state.upscale2kSourceId;
+        const eng = state.selectedUpscale2kEngine || loadRememberedUpscale2kEngine();
+        closeUpscale2kModal();
+        if (sid) startSourceScale2k(sid, 'upscale', eng);
+      };
+    }
+    if (el.upscale2kModal) {
+      el.upscale2kModal.addEventListener('mousedown', (e) => {
+        if (e.target === el.upscale2kModal) closeUpscale2kModal();
+      });
+    }
+    if (el.scale2kStatusBadge) {
+      el.scale2kStatusBadge.onclick = async () => {
+        const active = Array.from(state.activeScale2kJobs.values()).find((j) => j && (j.status === 'queued' || j.status === 'running'));
+        if (!active || !state.project) return;
+        try {
+          await apiJson(`/api/projects/${encodeURIComponent(state.project.id)}/scale-2k/${encodeURIComponent(active.id)}/cancel`, { method: 'POST' });
+        } catch {}
+      };
+    }
     if (el.copyAutoScriptBtn) {
       el.copyAutoScriptBtn.onclick = async () => {
         const txt = el.toolsAutoScriptPre?.textContent || '';
@@ -22675,16 +23302,21 @@
         closeLutDeleteConfirmPopover();
         return;
       }
-      if (e.key === 'Escape' && (state.a0MenuOpen || state.fxMenuOpen || state.textMenuOpen || state.interpQueueOpen || state.tagPopoverProjectId || state.videoContextClipId || state.audioContextClipId || state.fxContextFilterId || state.activeTextContextId)) {
+      if (e.key === 'Escape' && (state.a0MenuOpen || state.fxMenuOpen || state.textMenuOpen || state.interpQueueOpen || state.tagPopoverProjectId || state.videoContextClipId || state.sourceContextSourceId || state.audioContextClipId || state.fxContextFilterId || state.activeTextContextId)) {
         closeA0MenuPopover();
         closeFxMenuPopover();
         closeTextMenuPopover();
         closeInterpQueuePopover();
         closeProjectTagPopover();
         closeVideoClipContextMenu();
+        closeSourceContextMenu();
         closeAudioClipContextMenu();
         closeFxClipContextMenu();
         closeTextClipContextMenu();
+        return;
+      }
+      if (e.key === 'Escape' && el.upscale2kModal && !el.upscale2kModal.classList.contains('hidden')) {
+        closeUpscale2kModal();
         return;
       }
       if (e.key === 'Escape' && el.cancelExportConfirmModal && !el.cancelExportConfirmModal.classList.contains('hidden')) {
