@@ -1,11 +1,24 @@
 {
-  "version": "1.17.1",
+  "version": "1.18.0",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.18.0",
+      "type": "minor",
+      "date": "2026-12-26",
+      "title": "2K Scaling Queue Pop-Up with Per-Item Cancel, Clean Queue & Cancel All",
+      "changes": [
+        "Clicking the top-bar 2K scaling badge now opens a dedicated 2K Scaling Queue pop-up instead of immediately cancelling a job (shows active count when multiple clips are queued)",
+        "Added an 'X' cancel button on every queued or running row in the 2K queue pop-up so individual items can be removed or stopped",
+        "Added a yellow 'Clean Queue' footer button that atomically clears all waiting queue items while letting the clip currently processing finish normally",
+        "Added a red 'Cancel All' footer button that atomically cancels all queued and running 2K scaling jobs and cleanly terminates active FFmpeg/PyTorch/NCNN/mpv subprocesses",
+        "Added POST /api/projects/:id/scale-2k/cancel batch endpoint (scope: queued | all) with completedAt tracking and cancelled-before-spawn guards in server.py"
+      ]
+    },
     {
       "version": "1.17.1",
       "type": "tiny",

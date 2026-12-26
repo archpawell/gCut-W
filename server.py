@@ -11545,6 +11545,8 @@ def _scale2k_video_encode_args(force_cpu=False):
 
 
 def _run_ffmpeg_monitored_scale2k(job_id, ffmpeg_args, cancel_event, on_time_cb=None, bin_override=None):
+    if cancel_event is not None and cancel_event.is_set():
+        raise _ExportCancelledError('2K scaling cancelled by user')
     stderr_tail = ''
     proc = subprocess.Popen(
         [bin_override or ffmpeg_path] + list(ffmpeg_args),
@@ -12039,7 +12041,7 @@ def _scale2k_worker_loop():
 
             with scale2k_jobs_lock:
                 j = scale2k_jobs.get(job_id)
-                if j is not None:
+                if j is not None and j.get('status') != 'cancelled':
                     j['status'] = 'completed'
                     j['percent'] = 100
                     j['source'] = updated_src
@@ -12113,6 +12115,7 @@ def enqueue_scale2k_job(proj_id, paths_obj, source, mode, engine):
             'id': job_id,
             'projectId': proj_id,
             'sourceId': source['id'],
+            'sourceName': source.get('name') or '',
             'mode': mode,
             'engine': eff_engine,
             'inputPath': src_path,
@@ -12725,6 +12728,7 @@ RE_PROJECT_SCALE2K = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/scale-2
 RE_PROJECT_SELECT_VERSION = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/select-version$')
 RE_PROJECT_SCALE2K_LIST = re.compile(r'^/api/projects/([^/]+)/scale-2k$')
 RE_PROJECT_SCALE2K_JOB = re.compile(r'^/api/projects/([^/]+)/scale-2k/([^/]+)$')
+RE_PROJECT_SCALE2K_CANCEL_BATCH = re.compile(r'^/api/projects/([^/]+)/scale-2k/cancel$')
 RE_PROJECT_SCALE2K_CANCEL = re.compile(r'^/api/projects/([^/]+)/scale-2k/([^/]+)/cancel$')
 RE_PROJECT_AI_MORPH_PROMOTE = re.compile(r'^/api/projects/([^/]+)/transitions/ai-morph/promote$')
 RE_PROJECT_AI_MORPH = re.compile(r'^/api/projects/([^/]+)/transitions/ai-morph$')
@@ -13632,6 +13636,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 urllib.parse.unquote(m.group(1)),
                 urllib.parse.unquote(m.group(2)),
             )
+
+        m = RE_PROJECT_SCALE2K_CANCEL_BATCH.match(req_path)
+        if m:
+            return self._handle_cancel_scale2k_batch(urllib.parse.unquote(m.group(1)))
 
         m = RE_PROJECT_SCALE2K_CANCEL.match(req_path)
         if m:
@@ -17731,10 +17739,59 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 rt['cancelEvent'].set()
                 proc_to_stop = rt.get('proc')
             job['status'] = 'cancelled'
+            job['completedAt'] = iso_now()
             pub = {k: v for k, v in job.items() if k != 'inputPath'}
         if proc_to_stop is not None:
             _terminate_process_gracefully(proc_to_stop)
         return self.send_json(200, {'ok': True, 'job': copy.deepcopy(pub)})
+
+    def _handle_cancel_scale2k_batch(self, proj_id):
+        paths_obj = get_project_paths(proj_id)
+        if not paths_obj:
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Invalid project id'})
+        try:
+            body = self.read_json_body()
+            if not isinstance(body, dict):
+                body = {}
+        except Exception:
+            body = {}
+        scope = str(body.get('scope') or 'all').strip().lower()
+        if scope not in ('queued', 'all'):
+            return self.send_json(400, {'error': 'scope must be "queued" or "all"'})
+        target_statuses = ('queued',) if scope == 'queued' else ('queued', 'running')
+        procs_to_stop = []
+        cancelled_ids = []
+        cancelled_jobs = []
+        now_ts = iso_now()
+        with scale2k_jobs_lock:
+            for jid, job in scale2k_jobs.items():
+                if job.get('projectId') != proj_id or job.get('status') not in target_statuses:
+                    continue
+                rt = scale2k_job_runtime.get(jid)
+                if rt is not None:
+                    rt['cancelEvent'].set()
+                    proc = rt.get('proc')
+                    if proc is not None:
+                        procs_to_stop.append(proc)
+                job['status'] = 'cancelled'
+                job['completedAt'] = now_ts
+                cancelled_ids.append(jid)
+                cancelled_jobs.append(copy.deepcopy({k: v for k, v in job.items() if k != 'inputPath'}))
+            remaining_active = sum(
+                1 for job in scale2k_jobs.values()
+                if job.get('projectId') == proj_id and job.get('status') in ('queued', 'running')
+            )
+        for proc in procs_to_stop:
+            _terminate_process_gracefully(proc)
+        return self.send_json(200, {
+            'ok': True,
+            'scope': scope,
+            'cancelledIds': cancelled_ids,
+            'cancelledCount': len(cancelled_ids),
+            'cancelledJobs': cancelled_jobs,
+            'remainingActive': remaining_active,
+        })
 
     def _handle_reverse_source(self, proj_id, source_id):
         if not ffmpeg_path:
