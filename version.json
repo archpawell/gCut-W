@@ -1,11 +1,98 @@
 {
-  "version": "1.14.0",
+  "version": "1.17.0",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.17.0",
+      "type": "minor",
+      "date": "2026-12-26",
+      "title": "Timeline Resolution Badges, Compact 48 Pill, Seamless Slides, Static PNGs & Preview Screenshots",
+      "changes": [
+        "Replaced the '48p' badge on Track 1 video clips with compact '48' (keeping distinct RIFE magenta and FFmpeg cyan colors)",
+        "Added round resolution pills ('hd', 'fhd', '2k', '4k') on the upper-right of Track 1 clips left of '48' plus a 2px colored top border directly over each clip (hd #4285F4, fhd #34A853, 2k #FBBC04, 4k #EA4335)",
+        "Removed the black dividing line between frames during Slide and Whip Pan transitions in both live preview (integer pixel alignment, seamless aspect bleed, unified motion blur) and FFmpeg export (near-16:9 aspect fill and even-pixel crop coordinates)",
+        "Added static PNG image support as Sources (Windows Explorer drop, + Add disk browser, relink) with an IMG filter in Sources, full Track 1 placement (default 24 frames, minimum 1 frame, freely trimmable/stretchable, splittable, color-gradable, transition-compatible, 24p/48p exportable), and a Preview Screenshot button that auto-saves <video>_<frame>.png directly into Sources"
+      ]
+    },
+    {
+      "version": "1.16.0",
+      "type": "minor",
+      "date": "2026-12-26",
+      "title": "2K + RIFE 48 Coexistence & Video Version Switcher",
+      "changes": [
+        "Variant-namespaced 48 fps and reversed cache files so running RIFE 48 (or FFmpeg 48) on a 2K upscaled or downscaled video generates a fresh 2K 48 fps cache even when the original clip was already pre-processed to 48 fps RIFE before upscaling",
+        "Preserved all original base files and their 48 fps RIFE/FFmpeg caches across 2K upscale/downscale operations instead of deleting them, with automatic migration for existing 2K sources",
+        "Added a 'Versions in Project' switcher at the top of BOTH the Sources list right-click menu and the Track 1 timeline clip right-click menu to 1-click switch between every existing version (e.g. 2K NVIDIA CUDA 48p RIFE, 2K PyTorch CUDA 24p, Original 48p RIFE, Original 48p FFmpeg, Original 24p)",
+        "Protected all saved base versions and variant caches from Clean Unused Files, released Windows file handles before version switching, and added stream URL cache-busting by active version for instant preview reload"
+      ]
+    },
+    {
+      "version": "1.15.2",
+      "type": "tiny",
+      "date": "2026-12-26",
+      "title": "Color Panel Match Previous / Next Pop-up",
+      "changes": [
+        "Clicking Match in the Color panel now opens a compact app-styled pop-up with Previous and Next options showing each adjacent clip name",
+        "Automatically disables Previous on the first video clip in the timeline and Next on the last video clip, matching the clip's start boundary to the previous clip's end or its end boundary to the next clip's start",
+        "Fixed frame-sampling cleanup for static PNG clips so Color Match skips Video-only pause/load calls on Image elements"
+      ]
+    },
+    {
+      "version": "1.15.1",
+      "type": "tiny",
+      "date": "2026-12-26",
+      "title": "Post-2K 48 fps Auto-Reinterpolation Per-Clip Fix",
+      "changes": [
+        "Updated post-2K automatic 48 fps cache generation to call ensureSourceInterpolated48() per effective clip engine (respecting forced per-clip RIFE/FFmpeg settings and skipping Keep 24p clips)"
+      ]
+    },
+    {
+      "version": "1.15.0",
+      "type": "minor",
+      "date": "2026-12-26",
+      "title": "Audio Sound Filters (4 Groups, 24 Presets) & Timeline Video 2K Scaling",
+      "changes": [
+        "Added Sound Filters right-click menu on audio clips (A0/A1/A2/A3) organized into 4 expandable groups — Devices & Speakers, Obstacles, Distance & Environments, Echo & Space (Reverb / Delay), and Character, Mood & Stylized FX — with 24 local presets, stacking (up to 6), and a live Mix (10–100%) slider",
+        "Added real-time Web Audio FX preview (matching EQ, compression, saturation, reverb/delay, modulation, and pitch shifting) plus full FFmpeg export parity across standard/chunked MP4 export, Audio-only remux export, and Merge Locked Audio, with undo/redo, duplicate/split persistence, and clip FX badges",
+        "Added Upscale 2K and Downscale 2K options to the Track 1 timeline video right-click menu for videos that have not yet been scaled to 2K (hidden automatically once scaled)"
+      ]
+    },
+    {
+      "version": "1.14.3",
+      "type": "tiny",
+      "date": "2026-12-26",
+      "title": "Theme-Matched Scrollbars in Dark & Light Modes",
+      "changes": [
+        "Added theme-aware custom scrollbars (Chrome/Edge/Safari ::-webkit-scrollbar with @supports Firefox fallback) across Sources, Color, Timeline, and modals so Dark mode no longer renders bright white scrollbars",
+        "Set color-scheme: dark / light on the root theme selectors in gCut-W and gCrop so native browser scrollbars and form controls follow the active theme"
+      ]
+    },
+    {
+      "version": "1.14.2",
+      "type": "tiny",
+      "date": "2026-12-25",
+      "title": "mpv / libplacebo Shader 2K Upscaler Fix (Windows)",
+      "changes": [
+        "Fixed mpv offline encoding command: removed conflicting --vo=gpu, switched to --vf=lavfi=[...] (trying libplacebo with shaders first, then lanczos + mild unsharp fallback), and added --no-terminal, --hwdec=no, and --of=mp4",
+        "Auto-discovered Windows FFmpeg installs (C:\\ffmpeg\\bin\\ffmpeg.exe, C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe, PATH) for libplacebo support when the registered FFmpeg lacks libplacebo, with automatic retry without custom shader on shader compile errors",
+        "Combined stdout and stderr diagnostics in mpv shader upscale error reporting (mpv emits primary errors to stdout)"
+      ]
+    },
+    {
+      "version": "1.14.1",
+      "type": "tiny",
+      "date": "2026-12-25",
+      "title": "FFmpeg 7/8 Compatibility Fix for 2K Upscalers",
+      "changes": [
+        "Replaced removed -vsync 0 flag with auto-probed -fps_mode passthrough (with automatic fallback for older FFmpeg) in PyTorch CUDA, Real-ESRGAN, Real-CUGAN, and Waifu2x 2K upscaling pipelines",
+        "Switched chunked upscaler frame extraction to trim=start_frame:end_frame with clean EOF handling so chunks finish reliably when estimated frame counts differ slightly from exact stream frames",
+        "Fixed Real-ESRGAN detected model scale forwarding and Real-CUGAN models-nose denoise flag (-n 0)"
+      ]
+    },
     {
       "version": "1.14.0",
       "type": "minor",
