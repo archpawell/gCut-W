@@ -9705,6 +9705,25 @@
         }
       }
     }
+
+    // 2px video-resolution color bar along the bottom of the 24fps ruler (matches Track 1 .tl-clip-res-bar)
+    const track1Clips = state.project?.tracks?.track1 || [];
+    for (let i = 0; i < track1Clips.length; i += 1) {
+      const clip = track1Clips[i];
+      if (!clip) continue;
+      const src = getSourceById(clip.sourceId);
+      const resMeta = getResolutionBadgeMeta(src);
+      if (!resMeta) continue;
+      const durFrames = getClipDurationFrames(clip, 'track1');
+      const rawStart = clip.timelineStartFrame || 0;
+      const visStart = Math.max(0, rawStart);
+      const visDur = Math.max(1, durFrames - (visStart - rawStart));
+      const x1 = Math.round(visStart * state.pxPerFrame);
+      const x2 = Math.round((visStart + visDur) * state.pxPerFrame);
+      const segW = Math.max(1, x2 - x1);
+      ctx.fillStyle = resMeta.color;
+      ctx.fillRect(x1, 26, segW, 2);
+    }
   }
 
   function updatePlayheadUI(force = false) {
@@ -11629,6 +11648,7 @@
           repackTrack1({ syncAvLockedAudio: false });
           syncDraggedVideoLinkedAudio();
           renderAllTimelineClips();
+          drawTimelineRuler();
         }
       } else {
         // Vertical lane switching across A1–A3
@@ -12080,6 +12100,7 @@
         }
       }
       renderAllTimelineClips();
+      if (trackKey === 'track1') drawTimelineRuler();
       renderInspector();
       showSnapGuide(trimSnapGuide);
     };

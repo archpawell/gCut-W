@@ -1,11 +1,21 @@
 {
-  "version": "1.18.0",
+  "version": "1.18.1",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.18.1",
+      "type": "tiny",
+      "date": "2026-12-26",
+      "title": "2px Video Resolution Color Line on 24fps Timeline Ruler",
+      "changes": [
+        "Added matching 2px video-resolution color bars (hd #4285F4, fhd #34A853, 2k #FBBC04, 4k #EA4335) along the bottom 2px of the 24fps timeline ruler without extending the existing 28px ruler height",
+        "Kept the ruler resolution line updated live while reordering or trimming Track 1 video clips"
+      ]
+    },
     {
       "version": "1.18.0",
       "type": "minor",
