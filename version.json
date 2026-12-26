@@ -1,11 +1,22 @@
 {
-  "version": "1.17.0",
+  "version": "1.17.1",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.17.1",
+      "type": "tiny",
+      "date": "2026-12-26",
+      "title": "Fix PyTorch CUDA 12.1 Pin in Tools Setup Installer",
+      "changes": [
+        "Fixed a pip conflict where installing spandrel after Demucs pulled CPU-only PyPI torchvision/torch (e.g. torch 2.16.0), breaking torchaudio 2.5.1+cu121 and disabling CUDA",
+        "Pinned the matching CUDA 12.1 stack (torch==2.5.1+cu121, torchvision==0.20.1+cu121, torchaudio==2.5.1+cu121, sympy==1.13.1) inside a shared Ensure-PyTorchCudaStack helper in the generated PowerShell installer",
+        "Generated a venv constraints file (gcut_torch_pins.txt) and passed -c $TorchPinFile --extra-index-url https://download.pytorch.org/whl/cu121 to Demucs, Matchering, and spandrel installs so PyPI never overwrites CUDA PyTorch"
+      ]
+    },
     {
       "version": "1.17.0",
       "type": "minor",
