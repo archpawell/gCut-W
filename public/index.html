@@ -12,7 +12,7 @@
     rel="stylesheet"
   />
   <link rel="preload" as="font" type="font/woff2" href="/fonts/material-symbols-rounded.woff2?v=20261222f" crossorigin />
-  <link rel="stylesheet" href="/styles.css?v=20261226k" />
+  <link rel="stylesheet" href="/styles.css?v=20261226l" />
 </head>
 <body>
   <!-- Startup Loading Splash (#8) -->
@@ -40,7 +40,7 @@
           <img id="brandLogoImg" src="/LOGO_B.png?v=20261224a" alt="gCut-W" class="brand-logo" />
         </span>
         <span class="brand-title">gCut-W</span>
-        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.19.0</button>
+        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.20.0</button>
       </div>
       <div class="project-pill">
         <span id="activeProjectName" class="project-name-label">Loading...</span>
@@ -942,10 +942,15 @@
                   <option value="strobe">Strobe / Flash Pulse</option>
                 </select>
               </label>
-              <label class="ctrl-label" title="Filter intensity / transparency (0% = off, 100% = full effect, 5% step)">
-                <span>Transparency</span>
-                <input id="filterOpacityRange" class="fx-opacity-range" type="range" min="0" max="100" step="5" value="100" />
-                <span id="filterOpacityLabel" class="val-readout">100%</span>
+              <label class="ctrl-label" title="Starting filter transparency at the first frame (0% = off, 100% = full effect, 5% step)">
+                <span>Transparency Min</span>
+                <input id="filterOpacityMinRange" class="fx-opacity-range fx-opacity-range-sm" type="range" min="0" max="100" step="5" value="100" />
+                <span id="filterOpacityMinLabel" class="val-readout">100%</span>
+              </label>
+              <label class="ctrl-label" title="Ending filter transparency at the last frame (0% = off, 100% = full effect, 5% step). Min &lt; Max ramps up; Min &gt; Max ramps down.">
+                <span>Transparency Max</span>
+                <input id="filterOpacityMaxRange" class="fx-opacity-range fx-opacity-range-sm" type="range" min="0" max="100" step="5" value="100" />
+                <span id="filterOpacityMaxLabel" class="val-readout">100%</span>
               </label>
             </div>
 
@@ -3097,6 +3102,6 @@
   </div>
 
   <script src="/text-renderer.js?v=20261224a"></script>
-  <script src="/app.js?v=20261226k"></script>
+  <script src="/app.js?v=20261226l"></script>
 </body>
 </html>

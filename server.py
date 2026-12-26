@@ -5474,12 +5474,17 @@ def normalize_video_filters(raw):
         fid = str(item.get('id') or '').strip() or generate_id('flt', 5)
         start_f = max(0, js_round(to_number(item.get('startFrame'), 0)))
         dur_f = max(1, js_round(to_number(item.get('durationFrames'), FPS)))
+        base_op = normalize_filter_opacity(item.get('opacity'))
+        op_min = normalize_filter_opacity(item.get('opacityMin')) if item.get('opacityMin') is not None else base_op
+        op_max = normalize_filter_opacity(item.get('opacityMax')) if item.get('opacityMax') is not None else base_op
         out.append({
             'id': fid,
             'type': f_type,
             'startFrame': start_f,
             'durationFrames': dur_f,
-            'opacity': normalize_filter_opacity(item.get('opacity')),
+            'opacityMin': op_min,
+            'opacityMax': op_max,
+            'opacity': max(op_min, op_max),
         })
     return out
 
@@ -7526,8 +7531,10 @@ def _slice_filters_for_window(norm_filters, window_start_frame, window_end_frame
     chunk_frames = max(1, window_end_frame - window_start_frame)
     local_filters = []
     for flt in norm_filters:
-        op = flt.get('opacity', 100)
-        if op <= 0:
+        base_op = flt.get('opacity', 100)
+        op_min = flt.get('opacityMin', base_op)
+        op_max = flt.get('opacityMax', base_op)
+        if op_min <= 0 and op_max <= 0:
             continue
         s_f = max(0, flt['startFrame'] - window_start_frame)
         e_f = min(chunk_frames, (flt['startFrame'] + flt['durationFrames']) - window_start_frame)
@@ -7535,7 +7542,9 @@ def _slice_filters_for_window(norm_filters, window_start_frame, window_end_frame
             continue
         local_filters.append({
             'type': flt['type'],
-            'opacity': op,
+            'opacity': max(op_min, op_max),
+            'opacityMin': op_min,
+            'opacityMax': op_max,
             'startFrame': s_f,
             'endFrame': e_f,
             'origStartFrame': flt['startFrame'] - window_start_frame,
@@ -7621,6 +7630,8 @@ def _compute_export_chunk_hash(encoding_sig, chunk_duration_frames, chunk_clips,
         {
             'type': f['type'],
             'opacity': f['opacity'],
+            'opacityMin': f.get('opacityMin', f['opacity']),
+            'opacityMax': f.get('opacityMax', f['opacity']),
             'startFrame': f['startFrame'],
             'endFrame': f['endFrame'],
             'origStartFrame': f.get('origStartFrame', f['startFrame']),
@@ -8100,12 +8111,15 @@ def _build_segment_ffmpeg_spec(
 
     filter_by_op = {k: {} for k in ALLOWED_VIDEO_FILTERS}
     blur_io_segments = []
+    ramped_filter_segments = []
     for flt in local_filters:
         f_type = flt.get('type')
         if f_type not in ALLOWED_VIDEO_FILTERS:
             continue
-        op = flt.get('opacity', 100)
-        if op <= 0:
+        base_op = flt.get('opacity', 100)
+        op_min = flt.get('opacityMin', base_op)
+        op_max = flt.get('opacityMax', base_op)
+        if op_min <= 0 and op_max <= 0:
             continue
         s_f = max(0, flt['startFrame'])
         e_f = min(chunk_duration_frames, flt['endFrame'])
@@ -8114,14 +8128,17 @@ def _build_segment_ffmpeg_spec(
         t0 = s_f / float(FPS)
         t1 = max(t0 + 0.001, (e_f - 0.05) / float(FPS))
         seg_expr = 'between(t,{:.6f},{:.6f})'.format(t0, t1)
+        orig_sf = flt.get('origStartFrame', s_f)
+        orig_df = max(1, flt.get('origDurationFrames', e_f - s_f))
+        ramp_dur = max(1, orig_df - 1) / float(FPS)
         if f_type == 'blur_io':
-            orig_sf = flt.get('origStartFrame', s_f)
-            orig_df = max(1, flt.get('origDurationFrames', e_f - s_f))
-            blur_io_segments.append((op, seg_expr, orig_sf / float(FPS), orig_df / float(FPS)))
+            blur_io_segments.append((op_min, op_max, seg_expr, orig_sf / float(FPS), ramp_dur, orig_df / float(FPS)))
+        elif op_min != op_max:
+            ramped_filter_segments.append((f_type, op_min, op_max, seg_expr, orig_sf / float(FPS), ramp_dur))
         else:
-            filter_by_op[f_type].setdefault(op, []).append(seg_expr)
+            filter_by_op[f_type].setdefault(op_min, []).append(seg_expr)
 
-    has_any_filter = bool(blur_io_segments) or any(bool(v) for v in filter_by_op.values())
+    has_any_filter = bool(blur_io_segments) or bool(ramped_filter_segments) or any(bool(v) for v in filter_by_op.values())
     has_any_text = bool(txt_entries)
     v_concat_out = '[vout_raw]' if (has_any_filter or has_any_text) else '[vout]'
 
@@ -8337,11 +8354,20 @@ def _build_segment_ffmpeg_spec(
                 )
             fx_stages.append(_add_vhs)
 
-        for k, (op, seg_expr, t_orig0, orig_dur) in enumerate(blur_io_segments):
-            p = op / 100.0
+        for k, (op_min, op_max, seg_expr, t_orig0, ramp_dur, orig_dur) in enumerate(blur_io_segments):
+            peak = max(1, max(op_min, op_max))
+            p = peak / 100.0
             sigma = max(1.0, 14.0 * p * (out_w / 1920.0))
+            if op_min == op_max:
+                w_expr = 'sin(PI*clip((T-({to0:.6f}))/{od:.6f},0,1))'.format(to0=t_orig0, od=orig_dur)
+            else:
+                r0 = op_min / float(peak)
+                dr = (op_max - op_min) / float(peak)
+                w_expr = '(({r0:.4f}+({dr:.4f})*clip((T-({to0:.6f}))/{rd:.6f},0,1))*sin(PI*clip((T-({to0:.6f}))/{od:.6f},0,1)))'.format(
+                    r0=r0, dr=dr, to0=t_orig0, rd=ramp_dur, od=orig_dur
+                )
 
-            def _add_blur_io(inp, outp, kk=k, ex=seg_expr, sig=sigma, to0=t_orig0, od=orig_dur):
+            def _add_blur_io(inp, outp, kk=k, ex=seg_expr, sig=sigma, we=w_expr):
                 opad_o = 'vfx_bio_o_{}'.format(kk)
                 opad_b = 'vfx_bio_b_{}'.format(kk)
                 opad_g = 'vfx_bio_g_{}'.format(kk)
@@ -8350,14 +8376,211 @@ def _build_segment_ffmpeg_spec(
                     "[{b}]gblur=sigma={sig:.2f}:steps=2:enable='{ex}'[{g}]".format(b=opad_b, sig=sig, ex=ex, g=opad_g)
                 )
                 filter_lines.append(
-                    "[{o}][{g}]blend=all_expr='A*(1-sin(PI*clip((T-({to0:.6f}))/{od:.6f},0,1)))+"
-                    "B*sin(PI*clip((T-({to0:.6f}))/{od:.6f},0,1))':enable='{ex}',format=yuv420p[{outp}]".format(
-                        o=opad_o, g=opad_g, to0=to0, od=od, ex=ex, outp=outp
+                    "[{o}][{g}]blend=all_expr='A*(1-{we})+B*{we}':enable='{ex}',format=yuv420p[{outp}]".format(
+                        o=opad_o, g=opad_g, we=we, ex=ex, outp=outp
                     )
                 )
             fx_stages.append(_add_blur_io)
 
         loop_frames = 2 * out_fps
+        for k, (f_type, op_min, op_max, seg_expr, t_orig0, ramp_dur) in enumerate(ramped_filter_segments):
+            p0 = op_min / 100.0
+            p1 = op_max / 100.0
+            dp = p1 - p0
+            w_T = '({p0:.4f}+({dp:.4f})*clip((T-({to0:.6f}))/{rd:.6f},0,1))'.format(
+                p0=p0, dp=dp, to0=t_orig0, rd=ramp_dur
+            )
+            w_t = '({p0:.4f}+({dp:.4f})*clip((t-({to0:.6f}))/{rd:.6f},0,1))'.format(
+                p0=p0, dp=dp, to0=t_orig0, rd=ramp_dur
+            )
+            pfx = 'vfx_rmp_{}'.format(k)
+
+            if f_type == 'strobe':
+                def _add_ramped_strobe(inp, outp, ex=seg_expr, wt=w_t):
+                    filter_lines.append(
+                        "[{ip}]eq=eval=frame:brightness='0.55*{wt}*pow(max(0,sin(2*PI*t*4)),4)':"
+                        "contrast='1+0.25*{wt}*pow(max(0,sin(2*PI*t*4)),4)':enable='{ex}',format=yuv420p[{opad}]".format(
+                            ip=inp, wt=wt, ex=ex, opad=outp
+                        )
+                    )
+                fx_stages.append(_add_ramped_strobe)
+            elif f_type == 'shake':
+                peak = max(0.01, max(p0, p1))
+                margin = max(8, (js_round(out_w * 0.035 * peak) // 2) * 2)
+                amp = max(2, margin - 2)
+                sw = out_w + 2 * margin
+                sh = out_h + 2 * margin
+                r0 = p0 / peak
+                dr = (p1 - p0) / peak
+                rel_t = '({r0:.4f}+({dr:.4f})*clip((t-({to0:.6f}))/{rd:.6f},0,1))'.format(
+                    r0=r0, dr=dr, to0=t_orig0, rd=ramp_dur
+                )
+
+                def _add_ramped_shake(inp, outp, px=pfx, ex=seg_expr, mg=margin, am=amp, sww=sw, shh=sh, rt=rel_t):
+                    bp = px + '_b'
+                    sp = px + '_s'
+                    cp = px + '_c'
+                    filter_lines.append('[{}]split=2[{}][{}]'.format(inp, bp, sp))
+                    filter_lines.append(
+                        "[{sp}]scale={sw}:{sh}:flags=bilinear,"
+                        "crop=w={w}:h={h}:x='{mg}+{am}*{rt}*(0.65*sin(t*37)+0.35*cos(t*61))':"
+                        "y='{mg}+{am}*{rt}*(0.65*cos(t*43)+0.35*sin(t*71))',setsar=1[{cp}]".format(
+                            sp=sp, sw=sww, sh=shh, w=out_w, h=out_h, mg=mg, am=am, rt=rt, cp=cp
+                        )
+                    )
+                    filter_lines.append(
+                        "[{bp}][{cp}]overlay=0:0:enable='{ex}',format=yuv420p[{opad}]".format(
+                            bp=bp, cp=cp, ex=ex, opad=outp
+                        )
+                    )
+                fx_stages.append(_add_ramped_shake)
+            else:
+                def _add_ramped_blend(inp, outp, ft=f_type, px=pfx, ex=seg_expr, wt=w_T, lf=loop_frames):
+                    orig_p = px + '_o'
+                    fx_in = px + '_i'
+                    fx_full = px + '_f'
+                    filter_lines.append('[{}]split=2[{}][{}]'.format(inp, orig_p, fx_in))
+                    if ft == 'sepia':
+                        filter_lines.append(
+                            "[{i}]colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131:0:enable='{ex}',format=yuv420p[{f}]".format(
+                                i=fx_in, ex=ex, f=fx_full
+                            )
+                        )
+                    elif ft == 'bw':
+                        filter_lines.append("[{i}]hue=s=0:enable='{ex}',format=yuv420p[{f}]".format(i=fx_in, ex=ex, f=fx_full))
+                    elif ft == 'fog':
+                        eq_p = px + '_fe'
+                        vp = px + '_fv'
+                        alpha_expr = "clip(255*(0.14+0.34*min(1,hypot((X/W-0.5)*2,(Y/H-0.38)*2))+0.32*pow(Y/H,1.6)),0,165)"
+                        filter_lines.append(
+                            "[{i}]eq=brightness=0.08:contrast=0.76:saturation=0.68:enable='{ex}',format=yuv420p[{ep}]".format(
+                                i=fx_in, ex=ex, ep=eq_p
+                            )
+                        )
+                        filter_lines.append(
+                            "color=c=black@0.0:s=160x90:r={fps}:d=0.1,format=rgba,"
+                            "geq=r='220':g='232':b='244':a='{alpha}',"
+                            "trim=start_frame=0:end_frame=1,scale={w}:{h}:flags=bilinear,setsar=1[{vp}]".format(
+                                fps=out_fps, alpha=alpha_expr, w=out_w, h=out_h, vp=vp
+                            )
+                        )
+                        filter_lines.append(
+                            "[{ep}][{vp}]overlay=0:0:repeatlast=1:enable='{ex}',format=yuv420p[{f}]".format(
+                                ep=eq_p, vp=vp, ex=ex, f=fx_full
+                            )
+                        )
+                    elif ft == 'vignette':
+                        filter_lines.append("[{i}]vignette=angle=0.950:mode=forward:enable='{ex}',format=yuv420p[{f}]".format(i=fx_in, ex=ex, f=fx_full))
+                    elif ft == 'film_grain':
+                        filter_lines.append("[{i}]noise=alls=24:allf=t+u:enable='{ex}',format=yuv420p[{f}]".format(i=fx_in, ex=ex, f=fx_full))
+                    elif ft == 'blur':
+                        sigma = max(0.8, 12.0 * (out_w / 1920.0))
+                        filter_lines.append("[{i}]gblur=sigma={sig:.2f}:steps=2:enable='{ex}',format=yuv420p[{f}]".format(i=fx_in, sig=sigma, ex=ex, f=fx_full))
+                    elif ft == 'chromatic':
+                        dx = max(2, js_round(out_w / 140.0))
+                        dy = max(1, js_round(out_h / 360.0))
+                        filter_lines.append(
+                            "[{i}]format=gbrp,rgbashift=rh=-{dx}:bh={dx}:rv={dy}:bv=-{dy}:enable='{ex}',format=yuv420p[{f}]".format(
+                                i=fx_in, dx=dx, dy=dy, ex=ex, f=fx_full
+                            )
+                        )
+                    elif ft == 'retro_dv':
+                        dv_dx = max(1, js_round(out_w / 380.0))
+                        filter_lines.append(
+                            "[{i}]format=gbrp,rgbashift=rh=-{dx}:bh={dx}:enable='{ex}',format=yuv420p,"
+                            "eq=contrast=1.120:saturation=1.140:gamma_r=1.080:gamma_b=0.940:enable='{ex}',"
+                            "unsharp=5:5:0.80:3:3:0.0:enable='{ex}',"
+                            "noise=alls=11:allf=t+u:enable='{ex}',"
+                            "vignette=angle=0.320:enable='{ex}',format=yuv420p[{f}]".format(
+                                i=fx_in, dx=dv_dx, ex=ex, f=fx_full
+                            )
+                        )
+                    elif ft == 'halo':
+                        hb = px + '_hb'
+                        hh = px + '_hh'
+                        hg = px + '_hg'
+                        sigma = max(4.0, 22.0 * (out_w / 1920.0))
+                        filter_lines.append('[{}]split=2[{}][{}]'.format(fx_in, hb, hh))
+                        filter_lines.append(
+                            "[{hh}]lutyuv=y='if(gt(val,165),(val-165)*2.4,0)':u=128:v=128:enable='{ex}',"
+                            "gblur=sigma={sig:.2f}:steps=2:enable='{ex}'[{hg}]".format(hh=hh, ex=ex, sig=sigma, hg=hg)
+                        )
+                        filter_lines.append(
+                            "[{hb}][{hg}]blend=all_mode=screen:all_opacity=0.850:enable='{ex}',format=yuv420p[{f}]".format(
+                                hb=hb, hg=hg, ex=ex, f=fx_full
+                            )
+                        )
+                    elif ft == 'vhs':
+                        vb = px + '_vb'
+                        vs = px + '_vs'
+                        v1 = px + '_v1'
+                        sl = px + '_sl'
+                        v2 = px + '_v2'
+                        vdx = max(2, js_round(out_w / 320.0))
+                        filter_lines.append('[{}]split=2[{}][{}]'.format(fx_in, vb, vs))
+                        filter_lines.append(
+                            "[{vs}]eq=contrast=0.920:saturation=0.820:brightness=0.030:enable='{ex}',"
+                            "format=gbrp,rgbashift=rh=-{dx}:bh={dx}:rv=1:bv=-1:enable='{ex}',format=yuv420p,"
+                            "noise=alls=20:allf=t+u:enable='{ex}'[{v1}]".format(vs=vs, ex=ex, dx=vdx, v1=v1)
+                        )
+                        filter_lines.append(
+                            "color=c=black@0.0:s=16x{h}:r={fps}:d=0.1,format=rgba,"
+                            "geq=r='0':g='0':b='0':a='if(eq(mod(Y,4),0),95,0)',"
+                            "trim=start_frame=0:end_frame=1,scale={w}:{h}:flags=neighbor,setsar=1[{sl}]".format(
+                                h=out_h, fps=out_fps, w=out_w, sl=sl
+                            )
+                        )
+                        filter_lines.append("[{v1}][{sl}]overlay=0:0:repeatlast=1[{v2}]".format(v1=v1, sl=sl, v2=v2))
+                        filter_lines.append("[{vb}][{v2}]overlay=0:0:enable='{ex}',format=yuv420p[{f}]".format(vb=vb, v2=v2, ex=ex, f=fx_full))
+                    elif ft == 'light_leak':
+                        llp = px + '_ll'
+                        d1 = "((X/W-0.12-0.10*sin(PI*T))*(X/W-0.12-0.10*sin(PI*T))/0.09+(Y/H-0.45)*(Y/H-0.45)/0.35)"
+                        d2 = "((X/W-0.88+0.08*cos(PI*T))*(X/W-0.88+0.08*cos(PI*T))/0.08+(Y/H-0.55)*(Y/H-0.55)/0.35)"
+                        filter_lines.append(
+                            "color=c=black:s=96x54:r={fps}:d=2,format=gbrp,"
+                            "geq=r='clip(255*(0.85*exp(-{d1})+0.55*exp(-{d2})),0,255)':"
+                            "g='clip(255*(0.38*exp(-{d1})+0.18*exp(-{d2})),0,255)':"
+                            "b='clip(255*(0.10*exp(-{d1})+0.45*exp(-{d2})),0,255)',"
+                            "trim=start_frame=0:end_frame={lf},loop=loop=-1:size={lf}:start=0,"
+                            "scale={w}:{h}:flags=bilinear,setsar=1,format=yuv420p[{llp}]".format(
+                                fps=out_fps, d1=d1, d2=d2, lf=lf, w=out_w, h=out_h, llp=llp
+                            )
+                        )
+                        filter_lines.append(
+                            "[{i}][{llp}]blend=all_mode=screen:all_opacity=0.780:shortest=1:enable='{ex}',format=yuv420p[{f}]".format(
+                                i=fx_in, llp=llp, ex=ex, f=fx_full
+                            )
+                        )
+                    elif ft == 'film_dust':
+                        d1 = px + '_d1'
+                        d2 = px + '_d2'
+                        ds = px + '_ds'
+                        dr = px + '_dr'
+                        dust = px + '_fd'
+                        filter_lines.append(
+                            "color=c=black:s=320x180:r={fps}:d=2,format=gray,noise=alls=100:allf=t+u,split=2[{d1}][{d2}]".format(
+                                fps=out_fps, d1=d1, d2=d2
+                            )
+                        )
+                        filter_lines.append("[{d1}]lutyuv=y='if(gt(val,250),235,0)'[{ds}]".format(d1=d1, ds=ds))
+                        filter_lines.append("[{d2}]lutyuv=y='if(gt(val,253),220,0)',avgblur=sizeX=1:sizeY=18[{dr}]".format(d2=d2, dr=dr))
+                        filter_lines.append(
+                            "[{ds}][{dr}]blend=all_mode=lighten,trim=start_frame=0:end_frame={lf},"
+                            "loop=loop=-1:size={lf}:start=0,scale={w}:{h}:flags=bilinear,setsar=1,format=yuv420p[{dust}]".format(
+                                ds=ds, dr=dr, lf=lf, w=out_w, h=out_h, dust=dust
+                            )
+                        )
+                        filter_lines.append(
+                            "[{i}][{dust}]blend=all_mode=screen:all_opacity=0.650:shortest=1:enable='{ex}',format=yuv420p[{f}]".format(
+                                i=fx_in, dust=dust, ex=ex, f=fx_full
+                            )
+                        )
+                    filter_lines.append(
+                        "[{o}][{f}]blend=all_expr='A*(1-{wt})+B*{wt}':enable='{ex}',format=yuv420p[{opad}]".format(
+                            o=orig_p, f=fx_full, wt=wt, ex=ex, opad=outp
+                        )
+                    )
+                fx_stages.append(_add_ramped_blend)
         for k, (op, exprs) in enumerate(filter_by_op['light_leak'].items()):
             expr = '+'.join(exprs)
             p = op / 100.0

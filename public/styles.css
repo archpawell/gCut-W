@@ -1579,6 +1579,10 @@ code {
   accent-color: var(--accent-cyan);
 }
 
+.fx-opacity-range-sm {
+  width: 76px;
+}
+
 .zoom-icon {
   font-size: 17px;
   color: var(--text-secondary);

@@ -1,11 +1,23 @@
 {
-  "version": "1.19.0",
+  "version": "1.20.0",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.20.0",
+      "type": "minor",
+      "date": "2026-12-26",
+      "title": "Video Filter Transparency Min & Max Per-Frame Ramping",
+      "changes": [
+        "Replaced the single Video Filter 'Transparency' slider with 'Transparency Min' (start) and 'Transparency Max' (end), both defaulting to 100% with 5% steps",
+        "Supports smooth per-frame fade-in (Min < Max), fade-out (Min > Max), and constant strength (Min == Max) in live preview and on the FX timeline strip via a directional gradient bar",
+        "Added ramped export rendering in server.py using FFmpeg blend=all_expr for 12 filters, true amplitude ramping for shake, native eval=frame ramping for strobe, and ramped sine envelopes for blur_io while keeping the static fast path when Min == Max",
+        "Added opacityMin/opacityMax to export chunk cache hashing and automatic backwards-compatible migration for legacy projects with a single opacity value"
+      ]
+    },
     {
       "version": "1.19.0",
       "type": "minor",

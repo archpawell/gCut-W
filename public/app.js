@@ -665,8 +665,10 @@
     fadeOutInput: document.getElementById('fadeOutInput'),
     filterInspectorGroup: document.getElementById('filterInspectorGroup'),
     filterTypeSelect: document.getElementById('filterTypeSelect'),
-    filterOpacityRange: document.getElementById('filterOpacityRange'),
-    filterOpacityLabel: document.getElementById('filterOpacityLabel'),
+    filterOpacityMinRange: document.getElementById('filterOpacityMinRange'),
+    filterOpacityMinLabel: document.getElementById('filterOpacityMinLabel'),
+    filterOpacityMaxRange: document.getElementById('filterOpacityMaxRange'),
+    filterOpacityMaxLabel: document.getElementById('filterOpacityMaxLabel'),
     textBarInspectorGroup: document.getElementById('textBarInspectorGroup'),
     textBarTemplatePill: document.getElementById('textBarTemplatePill'),
     textBarLayerBtn: document.getElementById('textBarLayerBtn'),
@@ -1909,6 +1911,45 @@
     return Math.max(0, Math.min(100, Math.round(n / 5) * 5));
   }
 
+  function getFilterOpacityRange(flt) {
+    const base = clampFilterOpacity(flt?.opacity);
+    const min = flt && flt.opacityMin !== undefined && flt.opacityMin !== null ? clampFilterOpacity(flt.opacityMin) : base;
+    const max = flt && flt.opacityMax !== undefined && flt.opacityMax !== null ? clampFilterOpacity(flt.opacityMax) : base;
+    return { min, max };
+  }
+
+  function formatFilterOpacityRange(flt) {
+    const { min, max } = getFilterOpacityRange(flt);
+    return min === max ? `${min}%` : `${min}% → ${max}%`;
+  }
+
+  function getFilterOpacityAtFrame(flt, posFrame) {
+    const { min, max } = getFilterOpacityRange(flt);
+    if (min === max) return min;
+    const sf = flt.startFrame || 0;
+    const dur = Math.max(1, flt.durationFrames || 1);
+    if (dur <= 1) return max;
+    const prog = Math.max(0, Math.min(1, (posFrame - sf) / (dur - 1)));
+    return Math.max(0, Math.min(100, min + (max - min) * prog));
+  }
+
+  function applyFilterBarVisualOpacity(bar, flt) {
+    if (!bar) return;
+    const { min, max } = getFilterOpacityRange(flt);
+    if (min === max) {
+      bar.style.opacity = String((0.25 + 0.75 * (min / 100)).toFixed(2));
+      bar.style.maskImage = '';
+      bar.style.webkitMaskImage = '';
+    } else {
+      const aMin = (0.20 + 0.80 * (min / 100)).toFixed(2);
+      const aMax = (0.20 + 0.80 * (max / 100)).toFixed(2);
+      const grad = `linear-gradient(to right, rgba(0, 0, 0, ${aMin}) 0%, rgba(0, 0, 0, ${aMax}) 100%)`;
+      bar.style.opacity = '1';
+      bar.style.webkitMaskImage = grad;
+      bar.style.maskImage = grad;
+    }
+  }
+
   function normalizeVideoFilters(rawFilters) {
     if (!Array.isArray(rawFilters)) return [];
     const seenIds = new Set();
@@ -1925,7 +1966,8 @@
       let fid = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : makeFilterId();
       while (seenIds.has(fid)) fid = makeFilterId();
       seenIds.add(fid);
-      out.push({ id: fid, type, startFrame, durationFrames, opacity: clampFilterOpacity(item.opacity) });
+      const { min, max } = getFilterOpacityRange(item);
+      out.push({ id: fid, type, startFrame, durationFrames, opacityMin: min, opacityMax: max, opacity: Math.max(min, max) });
     }
     out.sort((a, b) => a.startFrame - b.startFrame || a.durationFrames - b.durationFrames || a.id.localeCompare(b.id));
     return out;
@@ -8340,7 +8382,8 @@
       const fStart = Math.max(0, Math.round(f.startFrame || 0));
       const fDur = Math.max(1, Math.round(f.durationFrames || 1));
       const fEnd = fStart + fDur;
-      const op = clampFilterOpacity(f.opacity);
+      const { min: opMin, max: opMax } = getFilterOpacityRange(f);
+      const op = Math.max(opMin, opMax);
 
       if (fEnd <= origVStart) {
         nextFilters.push(f);
@@ -8360,6 +8403,8 @@
             type: f.type,
             startFrame: Math.max(0, Math.round(cloneSpanStart + (ovStart - origVStart))),
             durationFrames: ovDur,
+            opacityMin: opMin,
+            opacityMax: opMax,
             opacity: op,
           });
         } else {
@@ -8372,6 +8417,8 @@
             type: f.type,
             startFrame: Math.max(0, Math.round(cloneSpanStart + (ovStart - origVStart))),
             durationFrames: ovDur,
+            opacityMin: opMin,
+            opacityMax: opMax,
             opacity: op,
           });
           nextFilters.push({
@@ -8379,6 +8426,8 @@
             type: f.type,
             startFrame: Math.max(cloneSpanEnd, Math.round(spanEnd + downstreamShift)),
             durationFrames: Math.max(1, fEnd - spanEnd),
+            opacityMin: opMin,
+            opacityMax: opMax,
             opacity: op,
           });
         }
@@ -8494,7 +8543,8 @@
       const fStart = Math.max(0, Math.round(f.startFrame || 0));
       const fDur = Math.max(1, Math.round(f.durationFrames || 1));
       const fEnd = fStart + fDur;
-      const op = clampFilterOpacity(f.opacity);
+      const { min: opMin, max: opMax } = getFilterOpacityRange(f);
+      const op = Math.max(opMin, opMax);
 
       if (fEnd <= spanStart) {
         nextFilters.push(f);
@@ -8514,6 +8564,8 @@
             type: f.type,
             startFrame: Math.max(0, Math.round(cloneSpanStart + (ovStart - spanStart))),
             durationFrames: ovDur,
+            opacityMin: opMin,
+            opacityMax: opMax,
             opacity: op,
           });
         } else {
@@ -8526,6 +8578,8 @@
             type: f.type,
             startFrame: Math.max(0, Math.round(cloneSpanStart + (ovStart - spanStart))),
             durationFrames: ovDur,
+            opacityMin: opMin,
+            opacityMax: opMax,
             opacity: op,
           });
           nextFilters.push({
@@ -8533,6 +8587,8 @@
             type: f.type,
             startFrame: Math.max(cloneSpanEnd, Math.round(spanEnd + downstreamShift)),
             durationFrames: Math.max(1, fEnd - spanEnd),
+            opacityMin: opMin,
+            opacityMax: opMax,
             opacity: op,
           });
         }
@@ -12201,7 +12257,7 @@
       const dur = Math.max(1, f.durationFrames || 1);
       const ef = sf + dur;
       if (posFrame >= sf && posFrame < ef && ALLOWED_VIDEO_FILTERS.includes(f.type)) {
-        const op = clampFilterOpacity(f.opacity);
+        const op = getFilterOpacityAtFrame(f, posFrame);
         if (op > res[f.type]) res[f.type] = op;
         if (f.type === 'blur_io') {
           const prog = Math.max(0, Math.min(1, (posFrame - sf) / dur));
@@ -12225,8 +12281,8 @@
       v.shake > 0 || v.blur_io > 0 || v.strobe > 0 || v.vhs > 0 || v.retro_dv > 0 ||
       v.film_grain > 0 || v.light_leak > 0 || v.film_dust > 0;
     const key = hasAnimated
-      ? `${v.sepia}|${v.bw}|${v.fog}|${v.shake}|${v.halo}|${v.chromatic}|${v.vhs}|${v.retro_dv}|${v.film_grain}|${v.vignette}|${v.blur}|${blurIoWeight.toFixed(1)}|${v.light_leak}|${v.film_dust}|${v.strobe}|${timeSec.toFixed(3)}`
-      : `${v.sepia}|${v.bw}|${v.fog}|${v.halo}|${v.chromatic}|${v.vignette}|${v.blur}`;
+      ? `${v.sepia.toFixed(2)}|${v.bw.toFixed(2)}|${v.fog.toFixed(2)}|${v.shake.toFixed(2)}|${v.halo.toFixed(2)}|${v.chromatic.toFixed(2)}|${v.vhs.toFixed(2)}|${v.retro_dv.toFixed(2)}|${v.film_grain.toFixed(2)}|${v.vignette.toFixed(2)}|${v.blur.toFixed(2)}|${blurIoWeight.toFixed(2)}|${v.light_leak.toFixed(2)}|${v.film_dust.toFixed(2)}|${v.strobe.toFixed(2)}|${timeSec.toFixed(3)}`
+      : `${v.sepia.toFixed(2)}|${v.bw.toFixed(2)}|${v.fog.toFixed(2)}|${v.halo.toFixed(2)}|${v.chromatic.toFixed(2)}|${v.vignette.toFixed(2)}|${v.blur.toFixed(2)}`;
     if (state.lastVideoFilterKey === key) return;
     state.lastVideoFilterKey = key;
 
@@ -12449,6 +12505,8 @@
       type,
       startFrame: safeStart,
       durationFrames: DEFAULT_FILTER_DURATION_FRAMES,
+      opacityMin: 100,
+      opacityMax: 100,
       opacity: 100,
     };
     state.project.filters.push(flt);
@@ -12605,7 +12663,7 @@
     for (const flt of filters) {
       const startF = flt.startFrame || 0;
       const durF = Math.max(1, flt.durationFrames || 1);
-      const op = clampFilterOpacity(flt.opacity);
+      const opText = formatFilterOpacityRange(flt);
       const leftPx = startF * state.pxPerFrame;
       const widthPx = Math.max(10, durF * state.pxPerFrame);
 
@@ -12614,11 +12672,11 @@
       fltEl.dataset.filterId = flt.id;
       fltEl.style.left = `${leftPx}px`;
       fltEl.style.width = `${widthPx}px`;
-      fltEl.title = `${getFilterDisplayLabel(flt.type)} (${op}%): ${startF}f → ${startF + durF}f (${durF}f / ${formatDurationShort(durF / FPS)}) — Drag to move, drag edges to resize, right-click to delete`;
+      fltEl.title = `${getFilterDisplayLabel(flt.type)} (${opText}): ${startF}f → ${startF + durF}f (${durF}f / ${formatDurationShort(durF / FPS)}) — Drag to move, drag edges to resize, right-click to delete`;
 
       const bar = document.createElement('div');
       bar.className = `tl-filter-bar fx-${flt.type}`;
-      bar.style.opacity = String((0.25 + 0.75 * (op / 100)).toFixed(2));
+      applyFilterBarVisualOpacity(bar, flt);
       const leftHandle = document.createElement('div');
       leftHandle.className = 'fx-trim-handle left';
       const rightHandle = document.createElement('div');
@@ -13840,9 +13898,11 @@
       const df = Math.max(1, selFilter.durationFrames || 1);
       el.inspectorClipRange.textContent = `${sf}f → ${sf + df}f (${df}f, ${formatDurationShort(df / FPS)})`;
       if (el.filterTypeSelect) el.filterTypeSelect.value = selFilter.type;
-      const op = clampFilterOpacity(selFilter.opacity);
-      if (el.filterOpacityRange) el.filterOpacityRange.value = String(op);
-      if (el.filterOpacityLabel) el.filterOpacityLabel.textContent = `${op}%`;
+      const { min: opMin, max: opMax } = getFilterOpacityRange(selFilter);
+      if (el.filterOpacityMinRange) el.filterOpacityMinRange.value = String(opMin);
+      if (el.filterOpacityMinLabel) el.filterOpacityMinLabel.textContent = `${opMin}%`;
+      if (el.filterOpacityMaxRange) el.filterOpacityMaxRange.value = String(opMax);
+      if (el.filterOpacityMaxLabel) el.filterOpacityMaxLabel.textContent = `${opMax}%`;
       if (el.deleteClipBtn) {
         el.deleteClipBtn.disabled = false;
         el.deleteClipBtn.title = 'Delete Selected Filter (Delete / Backspace)';
@@ -15518,7 +15578,7 @@
     closeTransitionPopover();
     state.fxContextFilterId = flt.id;
     if (el.fxCtxHeader) {
-      el.fxCtxHeader.textContent = `${getFilterDisplayLabel(flt.type)} (${clampFilterOpacity(flt.opacity)}%)`;
+      el.fxCtxHeader.textContent = `${getFilterDisplayLabel(flt.type)} (${formatFilterOpacityRange(flt)})`;
     }
     el.fxClipContextMenu.classList.remove('hidden');
     const menuW = el.fxClipContextMenu.offsetWidth || 220;
@@ -23249,33 +23309,39 @@
       };
     }
     let filterOpacityUndoPending = false;
-    if (el.filterOpacityRange) {
-      el.filterOpacityRange.oninput = () => {
+    const bindFilterOpacitySlider = (rangeEl, labelEl, field) => {
+      if (!rangeEl) return;
+      rangeEl.oninput = () => {
         const flt = getSelectedFilterObj();
         if (!flt) return;
         if (!filterOpacityUndoPending) {
           pushUndoState();
           filterOpacityUndoPending = true;
         }
-        const op = clampFilterOpacity(el.filterOpacityRange.value);
-        flt.opacity = op;
-        if (el.filterOpacityLabel) el.filterOpacityLabel.textContent = `${op}%`;
+        const val = clampFilterOpacity(rangeEl.value);
+        const curRange = getFilterOpacityRange(flt);
+        flt.opacityMin = field === 'opacityMin' ? val : curRange.min;
+        flt.opacityMax = field === 'opacityMax' ? val : curRange.max;
+        flt.opacity = Math.max(flt.opacityMin, flt.opacityMax);
+        if (labelEl) labelEl.textContent = `${val}%`;
         const fltEl = el.filterLane?.querySelector(`.tl-filter-clip[data-filter-id="${flt.id}"]`);
         if (fltEl) {
           const bar = fltEl.querySelector('.tl-filter-bar');
-          if (bar) bar.style.opacity = String((0.25 + 0.75 * (op / 100)).toFixed(2));
+          if (bar) applyFilterBarVisualOpacity(bar, flt);
           const sf = flt.startFrame || 0;
           const df = Math.max(1, flt.durationFrames || 1);
-          fltEl.title = `${getFilterDisplayLabel(flt.type)} (${op}%): ${sf}f → ${sf + df}f (${df}f / ${formatDurationShort(df / FPS)}) — Drag to move, drag edges to resize, right-click to delete`;
+          fltEl.title = `${getFilterDisplayLabel(flt.type)} (${formatFilterOpacityRange(flt)}): ${sf}f → ${sf + df}f (${df}f / ${formatDurationShort(df / FPS)}) — Drag to move, drag edges to resize, right-click to delete`;
         }
         applyVideoFiltersOverlay(getActiveVideoFiltersAtFrame(state.playheadFrame));
       };
-      el.filterOpacityRange.onchange = () => {
+      rangeEl.onchange = () => {
         filterOpacityUndoPending = false;
         renderFilterLaneClips();
         scheduleAutoSave();
       };
-    }
+    };
+    bindFilterOpacitySlider(el.filterOpacityMinRange, el.filterOpacityMinLabel, 'opacityMin');
+    bindFilterOpacitySlider(el.filterOpacityMaxRange, el.filterOpacityMaxLabel, 'opacityMax');
     el.deleteClipBtn.onclick = deleteSelectedClip;
 
     // Video Filters (FX) 5px Strip & Add Filter Popover
