@@ -1,11 +1,21 @@
 {
-  "version": "1.20.0",
+  "version": "1.21.0",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.21.0",
+      "type": "minor",
+      "date": "2026-12-27",
+      "title": "Audio Timeline Drag-to-Pan & Hover Mouse-Wheel Zoom",
+      "changes": [
+        "Left-clicking and dragging empty space on any audio track lane (A0-A3) or empty viewport area below A3 now smoothly pans the timeline (drag left to scroll right, drag right to scroll left) with grab/grabbing cursor feedback until mouse release",
+        "Scrolling the mouse wheel while hovering anywhere over the timeline section now zooms px/f directly (wheel up increases px/f, wheel down decreases px/f), anchored under the cursor when hovering inside the timeline viewport"
+      ]
+    },
     {
       "version": "1.20.0",
       "type": "minor",

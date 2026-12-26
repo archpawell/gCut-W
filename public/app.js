@@ -9668,11 +9668,24 @@
     setZoomScale(newPx, anchorOnPlayhead);
   }
 
-  function setZoomScale(newPxPerFrame, anchorOnPlayhead = true) {
+  function setZoomScale(newPxPerFrame, anchorOnPlayhead = true, anchorClientX = null) {
     const clamped = Math.max(0.25, Math.min(20, newPxPerFrame));
+    if (Math.abs(clamped - state.pxPerFrame) < 1e-6) return;
     const oldPx = state.pxPerFrame;
     const viewport = el.timelineViewport;
     const playheadViewportX = state.playheadFrame * oldPx - viewport.scrollLeft;
+
+    let useCursorAnchor = false;
+    let cursorViewportX = 0;
+    let cursorFrame = 0;
+    if (anchorClientX !== null && Number.isFinite(anchorClientX)) {
+      const vpRect = viewport.getBoundingClientRect();
+      if (anchorClientX >= vpRect.left && anchorClientX <= vpRect.right) {
+        useCursorAnchor = true;
+        cursorViewportX = anchorClientX - vpRect.left;
+        cursorFrame = (viewport.scrollLeft + cursorViewportX) / oldPx;
+      }
+    }
 
     state.pxPerFrame = clamped;
     const t = Math.log(clamped / 0.25) / Math.log(20 / 0.25);
@@ -9683,7 +9696,9 @@
     drawTimelineRuler();
     updatePlayheadUI();
 
-    if (anchorOnPlayhead) {
+    if (useCursorAnchor) {
+      viewport.scrollLeft = Math.max(0, cursorFrame * clamped - cursorViewportX);
+    } else if (anchorOnPlayhead) {
       const targetPlayheadViewportX =
         playheadViewportX >= 0 && playheadViewportX <= viewport.clientWidth
           ? playheadViewportX
@@ -22600,6 +22615,37 @@
       el.textLane,
       el.filterLane,
       el.track1Lane,
+    ].forEach((lane) => {
+      if (!lane) return;
+      lane.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        if (e.target && e.target.closest && e.target.closest('.tl-clip, .tl-junction-btn, .tl-filter-clip, .tl-text-clip, .tl-beat-dot')) return;
+        startTimelineScrub(e);
+      });
+    });
+
+    const startTimelinePan = (e) => {
+      if (e.button !== 0 || !el.timelineViewport) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startScrollLeft = el.timelineViewport.scrollLeft;
+      document.body.classList.add('is-timeline-panning');
+      const onMove = (me) => {
+        const dx = me.clientX - startX;
+        el.timelineViewport.scrollLeft = Math.max(0, startScrollLeft - dx);
+      };
+      const onUp = () => {
+        document.body.classList.remove('is-timeline-panning');
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        window.removeEventListener('blur', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+      window.addEventListener('blur', onUp);
+    };
+
+    [
       el.track0Lane,
       el.track2Lane,
       el.track3Lane,
@@ -22609,9 +22655,18 @@
       lane.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
         if (e.target && e.target.closest && e.target.closest('.tl-clip, .tl-junction-btn, .tl-filter-clip, .tl-text-clip, .tl-beat-dot')) return;
-        startTimelineScrub(e);
+        startTimelinePan(e);
       });
     });
+
+    if (el.timelineViewport) {
+      el.timelineViewport.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        if (e.target === el.timelineViewport || e.target === el.timelineInner) {
+          startTimelinePan(e);
+        }
+      });
+    }
 
     // Drop from Sources Bin onto 4 Timeline Lanes (Video Track + Audio 1-3)
     [
@@ -24085,20 +24140,24 @@
       }
     });
 
-    // Zoom Controls (Slider + Cmd/Ctrl + Wheel centered on playhead)
+    // Zoom Controls (Slider + Mouse Wheel anywhere over timeline)
     el.zoomSlider.oninput = () => updateZoomFromSlider(el.zoomSlider.value, true);
     el.zoomFitBtn.onclick = fitTimelineToProject;
-    el.timelineViewport.addEventListener(
-      'wheel',
-      (e) => {
-        if (e.metaKey || e.ctrlKey) {
+    const timelineWheelTarget = el.timelineViewport?.closest('.timeline-section') || el.timelineViewport;
+    if (timelineWheelTarget) {
+      timelineWheelTarget.addEventListener(
+        'wheel',
+        (e) => {
+          if (e.shiftKey && !e.metaKey && !e.ctrlKey) return;
+          if (e.target && e.target.closest && e.target.closest('select, input, textarea')) return;
+          if (!e.deltaY) return;
           e.preventDefault();
           const factor = e.deltaY < 0 ? 1.15 : 0.87;
-          setZoomScale(state.pxPerFrame * factor, true);
-        }
-      },
-      { passive: false }
-    );
+          setZoomScale(state.pxPerFrame * factor, true, e.clientX);
+        },
+        { passive: false }
+      );
+    }
 
     // Export & Custom Export Modal & History Modal
     el.exportModalBtn.onclick = triggerQuickExport;

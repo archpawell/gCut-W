@@ -2016,12 +2016,20 @@ code {
 
 .track-lane-a0 {
   height: 26px;
+  cursor: grab;
 }
 
 .track-lane-a1,
 .track-lane-a2,
 .track-lane-a3 {
   height: 29px;
+  cursor: grab;
+}
+
+body.is-timeline-panning,
+body.is-timeline-panning * {
+  cursor: grabbing !important;
+  user-select: none !important;
 }
 
 .track-lane.drag-target {
