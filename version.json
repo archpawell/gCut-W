@@ -1,11 +1,21 @@
 {
-  "version": "1.18.1",
+  "version": "1.18.2",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.18.2",
+      "type": "tiny",
+      "date": "2026-12-26",
+      "title": "Fix 24fps Timeline Ruler Scale Drift & Resolution Bar Alignment",
+      "changes": [
+        "Fixed a CSS aspect-ratio shrink on #timelineRuler where the 28px canvas inside a 27px content box (28px border-box minus 1px bottom border) without explicit CSS width scaled the ruler horizontally by 27/28 (-3.57%)",
+        "Set .timeline-ruler width: 100%, explicit canvas.style.width, and 27px canvas height so timecodes, ticks, scrubbing, and the 2px resolution color line align 1:1 with Track 1 across the entire video"
+      ]
+    },
     {
       "version": "1.18.1",
       "type": "tiny",

@@ -9639,13 +9639,15 @@
   function drawTimelineRuler() {
     const canvas = el.timelineRuler;
     const width = Math.max(el.timelineViewport.clientWidth, Math.ceil((getTotalProjectFrames() + 240) * state.pxPerFrame));
+    const canvasHeight = 27;
     canvas.width = width;
-    canvas.height = 28;
+    canvas.height = canvasHeight;
+    canvas.style.width = `${width}px`;
     el.timelineInner.style.width = `${width}px`;
 
     const ctx = canvas.getContext('2d');
     const isDark = document.documentElement.dataset.theme === 'dark';
-    ctx.clearRect(0, 0, width, 28);
+    ctx.clearRect(0, 0, width, canvasHeight);
     ctx.fillStyle = isDark ? '#9AA0A6' : '#5F6368';
     ctx.strokeStyle = isDark ? '#444746' : '#DADCE0';
     ctx.font = '10.5px "Google Sans Mono", monospace';
@@ -9692,8 +9694,8 @@
       const x = Math.round(f * state.pxPerFrame) + 0.5;
       const isMajor = f % majorStep === 0;
       ctx.beginPath();
-      ctx.moveTo(x, isMajor ? 10 : 20);
-      ctx.lineTo(x, 28);
+      ctx.moveTo(x, isMajor ? 10 : 19);
+      ctx.lineTo(x, canvasHeight);
       ctx.stroke();
 
       if (isMajor) {
@@ -9722,7 +9724,7 @@
       const x2 = Math.round((visStart + visDur) * state.pxPerFrame);
       const segW = Math.max(1, x2 - x1);
       ctx.fillStyle = resMeta.color;
-      ctx.fillRect(x1, 26, segW, 2);
+      ctx.fillRect(x1, canvasHeight - 2, segW, 2);
     }
   }
 
