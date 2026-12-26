@@ -342,7 +342,9 @@
     recentScale2kHistory: new Map(), // jobId -> compact status snapshot
     sourceContextSourceId: null,
     upscale2kSourceId: null,
+    upscale2kSourceIds: [],
     selectedUpscale2kEngine: 'nvidia_cuda',
+    vidMenuOpen: false,
     a0MenuOpen: false,
     fxMenuOpen: false,
     fxMenuTargetFrame: 0,
@@ -399,6 +401,12 @@
     upscale2kOpenToolsBtn: document.getElementById('upscale2kOpenToolsBtn'),
     cancelUpscale2kBtn: document.getElementById('cancelUpscale2kBtn'),
     confirmUpscale2kBtn: document.getElementById('confirmUpscale2kBtn'),
+    confirmUpscale2kLabel: document.getElementById('confirmUpscale2kLabel'),
+    vidMenuPopover: document.getElementById('vidMenuPopover'),
+    vidMenuUpscale2kAllBtn: document.getElementById('vidMenuUpscale2kAllBtn'),
+    vidMenuUpscale2kAllLabel: document.getElementById('vidMenuUpscale2kAllLabel'),
+    vidMenuDownscale2kAllBtn: document.getElementById('vidMenuDownscale2kAllBtn'),
+    vidMenuDownscale2kAllLabel: document.getElementById('vidMenuDownscale2kAllLabel'),
     interpQueuePopover: document.getElementById('interpQueuePopover'),
     closeInterpQueueBtn: document.getElementById('closeInterpQueueBtn'),
     interpQueueList: document.getElementById('interpQueueList'),
@@ -3399,6 +3407,7 @@
     closeFxMenuPopover();
     closeTextMenuPopover();
     closeScale2kQueuePopover();
+    closeVidMenuPopover();
     state.interpQueueOpen = true;
     renderInterpQueuePopover();
     el.interpQueuePopover.classList.remove('hidden');
@@ -4083,6 +4092,7 @@
     closeTextClipContextMenu();
     closeVideoClipContextMenu();
     closeAudioClipContextMenu();
+    closeVidMenuPopover();
     closeSourceDeleteConfirmPopover();
     closeAiMorphSetupModal();
     state.playheadFrame = 0;
@@ -14422,6 +14432,7 @@
     }
     closeA0MenuPopover();
     closeFxMenuPopover();
+    closeVidMenuPopover();
     closeVideoClipContextMenu();
     closeAudioClipContextMenu();
     closeSourceContextMenu();
@@ -14788,6 +14799,7 @@
 
   function openSourceContextMenu(e, src) {
     if (!el.sourceContextMenu || !src || !isVisualSource(src)) return;
+    closeVidMenuPopover();
     closeA0MenuPopover();
     closeFxMenuPopover();
     closeTextMenuPopover();
@@ -14873,6 +14885,7 @@
 
   function closeUpscale2kModal() {
     state.upscale2kSourceId = null;
+    state.upscale2kSourceIds = [];
     if (el.upscale2kModal) el.upscale2kModal.classList.add('hidden');
   }
 
@@ -14918,26 +14931,60 @@
     }
 
     if (el.confirmUpscale2kBtn) {
-      el.confirmUpscale2kBtn.disabled = !selectedAvailable || !state.upscale2kSourceId;
+      const hasTarget = Boolean(state.upscale2kSourceId) || (Array.isArray(state.upscale2kSourceIds) && state.upscale2kSourceIds.length > 0);
+      el.confirmUpscale2kBtn.disabled = !selectedAvailable || !hasTarget;
     }
   }
 
   async function openUpscale2kModal(src) {
     if (!src || !el.upscale2kModal) return;
     state.upscale2kSourceId = src.id;
+    state.upscale2kSourceIds = [];
     state.selectedUpscale2kEngine = loadRememberedUpscale2kEngine();
     const w = Math.round(Number(src.width) || 0);
     const h = Math.round(Number(src.height) || 0);
     const sc = Math.min(2560 / Math.max(1, w), 1440 / Math.max(1, h));
     const tw = Math.min(2560, Math.max(2, Math.round((w * sc) / 2) * 2));
     const th = Math.min(1440, Math.max(2, Math.round((h * sc) / 2) * 2));
+    if (el.upscale2kModalTitle) {
+      el.upscale2kModalTitle.textContent = 'Upscale Video to 2K (2560×1440)';
+    }
     if (el.upscale2kSourceInfo) {
       el.upscale2kSourceInfo.textContent = `${src.name} • ${w}×${h} → ${tw}×${th} (2K) • Original file is kept untouched on disk; project switches to the 2K copy.`;
+    }
+    if (el.confirmUpscale2kLabel) {
+      el.confirmUpscale2kLabel.textContent = 'Start Upscale 2K';
     }
     renderUpscale2kEngines();
     el.upscale2kModal.classList.remove('hidden');
     await refreshSystemStatusSnapshot();
     if (state.upscale2kSourceId === src.id) renderUpscale2kEngines();
+  }
+
+  async function openBatchUpscale2kModal(sources) {
+    if (!Array.isArray(sources) || sources.length === 0 || !el.upscale2kModal) return;
+    state.upscale2kSourceId = null;
+    state.upscale2kSourceIds = sources.map((s) => s.id);
+    state.selectedUpscale2kEngine = loadRememberedUpscale2kEngine();
+    const hdCount = sources.filter((s) => getResolutionBadgeMeta(s)?.tier === 'hd').length;
+    const fhdCount = sources.filter((s) => getResolutionBadgeMeta(s)?.tier === 'fhd').length;
+    const parts = [];
+    if (hdCount > 0) parts.push(`${hdCount} HD`);
+    if (fhdCount > 0) parts.push(`${fhdCount} Full HD`);
+    const breakdown = parts.join(', ');
+    if (el.upscale2kModalTitle) {
+      el.upscale2kModalTitle.textContent = `Upscale ${sources.length} Video${sources.length === 1 ? '' : 's'} to 2K (2560×1440)`;
+    }
+    if (el.upscale2kSourceInfo) {
+      el.upscale2kSourceInfo.textContent = `${sources.length} video${sources.length === 1 ? '' : 's'} on Video Track (${breakdown}) → 2K (2560×1440) • Original files are kept untouched on disk; queued sequentially.`;
+    }
+    if (el.confirmUpscale2kLabel) {
+      el.confirmUpscale2kLabel.textContent = `Queue Upscale (${sources.length})`;
+    }
+    renderUpscale2kEngines();
+    el.upscale2kModal.classList.remove('hidden');
+    await refreshSystemStatusSnapshot();
+    if (state.upscale2kSourceIds.length > 0) renderUpscale2kEngines();
   }
 
   function formatScale2kEngineLabel(engine) {
@@ -15074,6 +15121,7 @@
     closeFxMenuPopover();
     closeTextMenuPopover();
     closeA0MenuPopover();
+    closeVidMenuPopover();
     closeSourceContextMenu();
     state.scale2kQueueOpen = true;
     renderScale2kQueuePopover();
@@ -15331,6 +15379,117 @@
     }
   }
 
+  function getVidTrackScale2kCandidates() {
+    const t1 = state.project?.tracks?.track1 || [];
+    const seen = new Set();
+    const upscaleSources = [];
+    const downscaleSources = [];
+    for (const clip of t1) {
+      if (!clip || !clip.sourceId || seen.has(clip.sourceId)) continue;
+      seen.add(clip.sourceId);
+      const src = getSourceById(clip.sourceId);
+      if (!src || src.missing || isImageSource(src) || src.mediaType !== 'video') continue;
+      const activeJob = state.activeScale2kJobs.get(src.id);
+      if (activeJob && (activeJob.status === 'queued' || activeJob.status === 'running')) continue;
+      const w = Math.round(Number(src.width) || 0);
+      const h = Math.round(Number(src.height) || 0);
+      const resMeta = getResolutionBadgeMeta(src);
+      if (!resMeta) continue;
+      if ((resMeta.tier === 'hd' || resMeta.tier === 'fhd') && w > 0 && h > 0 && w < 2560 && h < 1440) {
+        upscaleSources.push(src);
+      } else if (resMeta.tier === '4k' && (w > 2560 || h > 1440)) {
+        downscaleSources.push(src);
+      }
+    }
+    return { upscaleSources, downscaleSources };
+  }
+
+  function closeVidMenuPopover() {
+    state.vidMenuOpen = false;
+    if (el.vidMenuPopover) el.vidMenuPopover.classList.add('hidden');
+  }
+
+  function openVidMenuPopover(e) {
+    if (!el.vidMenuPopover) return;
+    closeA0MenuPopover();
+    closeFxMenuPopover();
+    closeTextMenuPopover();
+    closeTransitionPopover();
+    closeInterpQueuePopover();
+    closeScale2kQueuePopover();
+    closeSourceContextMenu();
+    closeVideoClipContextMenu();
+    closeAudioClipContextMenu();
+    closeFxClipContextMenu();
+    closeTextClipContextMenu();
+    const { upscaleSources, downscaleSources } = getVidTrackScale2kCandidates();
+    if (el.vidMenuUpscale2kAllLabel) {
+      el.vidMenuUpscale2kAllLabel.textContent = `Upscale 2k all (${upscaleSources.length})`;
+    }
+    if (el.vidMenuUpscale2kAllBtn) {
+      el.vidMenuUpscale2kAllBtn.disabled = upscaleSources.length === 0;
+    }
+    if (el.vidMenuDownscale2kAllLabel) {
+      el.vidMenuDownscale2kAllLabel.textContent = `Downscale 2k all (${downscaleSources.length})`;
+    }
+    if (el.vidMenuDownscale2kAllBtn) {
+      el.vidMenuDownscale2kAllBtn.disabled = downscaleSources.length === 0;
+    }
+    el.vidMenuPopover.classList.remove('hidden');
+    const rect = el.trackBtnV1 ? el.trackBtnV1.getBoundingClientRect() : { right: 48, top: 200 };
+    const menuW = el.vidMenuPopover.offsetWidth || 220;
+    const menuH = el.vidMenuPopover.offsetHeight || 90;
+    const rawX = e && typeof e.clientX === 'number' && e.clientX > 0 ? e.clientX : rect.right + 8;
+    const rawY = e && typeof e.clientY === 'number' && e.clientY > 0 ? e.clientY : rect.top;
+    el.vidMenuPopover.style.left = `${Math.max(8, Math.min(window.innerWidth - menuW - 8, rawX))}px`;
+    el.vidMenuPopover.style.top = `${Math.max(8, Math.min(window.innerHeight - menuH - 8, rawY))}px`;
+    state.vidMenuOpen = true;
+  }
+
+  async function startBatchSourceScale2k(sourceIds, mode, engine = 'nvidia_cuda') {
+    if (!state.project || !Array.isArray(sourceIds) || sourceIds.length === 0) return;
+    const projectId = state.project.id;
+    let queuedCount = 0;
+    const errors = [];
+    for (const sid of sourceIds) {
+      if (!state.project || state.project.id !== projectId) break;
+      try {
+        const res = await apiJson(
+          `/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sid)}/scale-2k`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode, engine }),
+          }
+        );
+        if (res?.job) {
+          for (const [hid, hj] of state.recentScale2kHistory.entries()) {
+            if (hj && hj.sourceId === sid) state.recentScale2kHistory.delete(hid);
+          }
+          state.activeScale2kJobs.set(sid, res.job);
+          queuedCount += 1;
+          syncScale2kStatusBadgeUI();
+          renderSourcesList();
+          pollScale2kJob(projectId, sid, res.job.id);
+        }
+      } catch (err) {
+        const msg = String(err?.message || '');
+        if (!/already running|conflict|409/i.test(msg)) {
+          errors.push(msg || sid);
+        }
+      }
+    }
+    if (queuedCount > 0) {
+      showToast(
+        `Queued ${queuedCount} video${queuedCount === 1 ? '' : 's'} to ${mode === 'downscale' ? 'downscale' : 'upscale'} to 2K (${formatScale2kEngineLabel(engine)}) — click the 2K badge to manage queue.`,
+        'info'
+      );
+    }
+    if (errors.length > 0) {
+      showToast(errors.slice(0, 2).join(' | '), 'warn');
+    }
+  }
+
   function closeVideoClipContextMenu() {
     if (el.videoClipContextMenu) el.videoClipContextMenu.classList.add('hidden');
     state.videoContextClipId = null;
@@ -15350,6 +15509,7 @@
 
   function openFxClipContextMenu(e, flt) {
     if (!el.fxClipContextMenu || !flt) return;
+    closeVidMenuPopover();
     closeA0MenuPopover();
     closeFxMenuPopover();
     closeSourceContextMenu();
@@ -15374,6 +15534,7 @@
       return;
     }
     closeFxMenuPopover();
+    closeVidMenuPopover();
     closeVideoClipContextMenu();
     closeAudioClipContextMenu();
     closeFxClipContextMenu();
@@ -15391,6 +15552,7 @@
 
   function openVideoClipContextMenu(e, clip) {
     if (!el.videoClipContextMenu || !clip) return;
+    closeVidMenuPopover();
     closeA0MenuPopover();
     closeSourceContextMenu();
     closeFxClipContextMenu();
@@ -23421,6 +23583,32 @@
       };
     }
 
+    // VID track header right-click popover (2K batch scaling)
+    const vidHeaderTarget = el.trackBtnV1?.closest('.track-header-v1') || el.trackBtnV1;
+    if (vidHeaderTarget) {
+      vidHeaderTarget.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openVidMenuPopover(e);
+      });
+    }
+    if (el.vidMenuUpscale2kAllBtn) {
+      el.vidMenuUpscale2kAllBtn.onclick = () => {
+        closeVidMenuPopover();
+        const { upscaleSources } = getVidTrackScale2kCandidates();
+        if (upscaleSources.length > 0) openBatchUpscale2kModal(upscaleSources);
+      };
+    }
+    if (el.vidMenuDownscale2kAllBtn) {
+      el.vidMenuDownscale2kAllBtn.onclick = () => {
+        closeVidMenuPopover();
+        const { downscaleSources } = getVidTrackScale2kCandidates();
+        if (downscaleSources.length > 0) {
+          startBatchSourceScale2k(downscaleSources.map((s) => s.id), 'downscale', 'ffmpeg');
+        }
+      };
+    }
+
     // A0 track popover & video clip context menu
     if (el.trackBtnA0) {
       el.trackBtnA0.onclick = (e) => {
@@ -23757,6 +23945,9 @@
       };
     }
     document.addEventListener('mousedown', (e) => {
+      if (state.vidMenuOpen && el.vidMenuPopover && !el.vidMenuPopover.contains(e.target)) {
+        closeVidMenuPopover();
+      }
       if (state.a0MenuOpen && !el.a0MenuPopover.contains(e.target) && !el.trackBtnA0.contains(e.target)) {
         closeA0MenuPopover();
       }
@@ -24670,9 +24861,14 @@
     if (el.confirmUpscale2kBtn) {
       el.confirmUpscale2kBtn.onclick = () => {
         const sid = state.upscale2kSourceId;
+        const sids = Array.isArray(state.upscale2kSourceIds) ? state.upscale2kSourceIds.slice() : [];
         const eng = state.selectedUpscale2kEngine || loadRememberedUpscale2kEngine();
         closeUpscale2kModal();
-        if (sid) startSourceScale2k(sid, 'upscale', eng);
+        if (sids.length > 0) {
+          startBatchSourceScale2k(sids, 'upscale', eng);
+        } else if (sid) {
+          startSourceScale2k(sid, 'upscale', eng);
+        }
       };
     }
     if (el.upscale2kModal) {
@@ -25116,7 +25312,8 @@
         closeLutDeleteConfirmPopover();
         return;
       }
-      if (e.key === 'Escape' && (state.a0MenuOpen || state.fxMenuOpen || state.textMenuOpen || state.interpQueueOpen || state.scale2kQueueOpen || state.tagPopoverProjectId || state.videoContextClipId || state.sourceContextSourceId || state.colorMatchPopoverOpen || state.audioContextClipId || state.fxContextFilterId || state.activeTextContextId)) {
+      if (e.key === 'Escape' && (state.vidMenuOpen || state.a0MenuOpen || state.fxMenuOpen || state.textMenuOpen || state.interpQueueOpen || state.scale2kQueueOpen || state.tagPopoverProjectId || state.videoContextClipId || state.sourceContextSourceId || state.colorMatchPopoverOpen || state.audioContextClipId || state.fxContextFilterId || state.activeTextContextId)) {
+        closeVidMenuPopover();
         closeA0MenuPopover();
         closeFxMenuPopover();
         closeTextMenuPopover();

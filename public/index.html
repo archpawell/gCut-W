@@ -12,7 +12,7 @@
     rel="stylesheet"
   />
   <link rel="preload" as="font" type="font/woff2" href="/fonts/material-symbols-rounded.woff2?v=20261222f" crossorigin />
-  <link rel="stylesheet" href="/styles.css?v=20261226j" />
+  <link rel="stylesheet" href="/styles.css?v=20261226k" />
 </head>
 <body>
   <!-- Startup Loading Splash (#8) -->
@@ -40,7 +40,7 @@
           <img id="brandLogoImg" src="/LOGO_B.png?v=20261224a" alt="gCut-W" class="brand-logo" />
         </span>
         <span class="brand-title">gCut-W</span>
-        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.18.2</button>
+        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.19.0</button>
       </div>
       <div class="project-pill">
         <span id="activeProjectName" class="project-name-label">Loading...</span>
@@ -994,7 +994,7 @@
           </div>
           <div class="track-header track-header-fx" aria-hidden="true"></div>
           <div class="track-header track-header-v1">
-            <button id="trackBtnV1" type="button" class="track-btn badge-v1" title="Video Track (Magnetic Ripple)">VID</button>
+            <button id="trackBtnV1" type="button" class="track-btn badge-v1" title="Video Track (Magnetic Ripple) — Right-click for 2K batch scaling options">VID</button>
           </div>
           <div class="track-header track-header-a0">
             <button id="trackBtnA0" type="button" class="track-btn track-mute-btn badge-a0" data-track="track0" aria-pressed="false" title="A0 (Auto Video Audio) — Click for options">A0</button>
@@ -2097,6 +2097,18 @@
     </div>
   </div>
 
+  <!-- VID Track Right-Click 2K Batch Scaling Popover (v1.19.0) -->
+  <div id="vidMenuPopover" class="a0-menu-popover vid-menu-popover hidden" role="menu" aria-label="Video Track 2K Batch Scaling Options">
+    <button id="vidMenuUpscale2kAllBtn" type="button" class="context-menu-btn" role="menuitem" disabled>
+      <span class="material-symbols-rounded">auto_awesome</span>
+      <span id="vidMenuUpscale2kAllLabel">Upscale 2k all (0)</span>
+    </button>
+    <button id="vidMenuDownscale2kAllBtn" type="button" class="context-menu-btn" role="menuitem" disabled>
+      <span class="material-symbols-rounded">compress</span>
+      <span id="vidMenuDownscale2kAllLabel">Downscale 2k all (0)</span>
+    </button>
+  </div>
+
   <!-- A0 Button Options Popover -->
   <div id="a0MenuPopover" class="a0-menu-popover hidden" role="menu" aria-label="A0 Audio Track Options">
     <button id="a0MenuMuteBtn" type="button" class="context-menu-btn" role="menuitem">
@@ -2181,7 +2193,7 @@
         <button id="cancelUpscale2kBtn" type="button" class="btn btn-outlined">Cancel</button>
         <button id="confirmUpscale2kBtn" type="button" class="btn btn-primary" disabled>
           <span class="material-symbols-rounded">auto_awesome</span>
-          <span>Start Upscale 2K</span>
+          <span id="confirmUpscale2kLabel">Start Upscale 2K</span>
         </button>
       </div>
     </div>
@@ -3085,6 +3097,6 @@
   </div>
 
   <script src="/text-renderer.js?v=20261224a"></script>
-  <script src="/app.js?v=20261226j"></script>
+  <script src="/app.js?v=20261226k"></script>
 </body>
 </html>
