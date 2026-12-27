@@ -5705,6 +5705,32 @@ body.is-fullscreen .color-grading-panel {
   flex-shrink: 0;
 }
 
+.export-preview-topbar .btn-outlined {
+  color: #f3f5f9;
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.export-preview-topbar .btn-outlined:hover:not(:disabled),
+.export-preview-topbar .btn-outlined:focus-visible {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.60);
+}
+
+.export-preview-topbar .icon-btn {
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+
+.export-preview-topbar .icon-btn:hover:not(:disabled),
+.export-preview-topbar .icon-btn:focus-visible {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.20);
+  border-color: rgba(255, 255, 255, 0.48);
+}
+
 .export-preview-stage {
   flex: 1;
   min-height: 0;

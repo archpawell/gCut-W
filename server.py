@@ -59,7 +59,7 @@ ALLOWED_TEXT_ANIMS = {
     'wipe', 'blur_fade', 'zoom_in', 'zoom_out', 'pop', 'credits_scroll',
     'typewriter', 'tracking_expand',
 }
-KINETIC_TEXT_ANIMS = {'typewriter', 'tracking_expand'}
+KINETIC_TEXT_ANIMS = {'typewriter', 'tracking_expand', 'pop', 'zoom_in', 'zoom_out'}
 ALLOWED_TEXT_LAYERS = {'above_fx', 'under_fx'}
 ALLOWED_TEXT_ALIGNS = {'left', 'center', 'right'}
 ALLOWED_CUSTOM_FONT_EXTS = {'.ttf', '.otf', '.woff2', '.woff'}
@@ -204,7 +204,7 @@ ALLOWED_TARGET_FPS = {24, 48}
 ALLOWED_INTERP_ENGINES = {'ffmpeg', 'rife'}
 ALLOWED_FORCED_48_MODES = {'ffmpeg', 'rife', 'keep24'}
 DEFAULT_RIFE_CHUNK_FRAMES = 72
-EXPORT_CHUNK_CACHE_SCHEMA = 2
+EXPORT_CHUNK_CACHE_SCHEMA = 3
 DEFAULT_EXPORT_CHUNK_SECONDS = 300.0
 DEFAULT_EXPORT_CHUNK_MAX_CLIPS = 30
 ZIP_STORED_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.m4a', '.mp3', '.jpg', '.jpeg', '.png', '.webp'}
@@ -5587,7 +5587,7 @@ def compute_text_asset_key_server(tc, width, height, fps):
     """Mirror of JS text-renderer.js computeTextAssetKey payload for chunk hashing."""
     kinetic = is_kinetic_text_overlay(tc)
     payload = {
-        'v': 1,
+        'v': 2,
         'w': int(width or 1920),
         'h': int(height or 1080),
         'template': tc.get('template'),

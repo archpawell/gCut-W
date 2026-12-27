@@ -1,11 +1,22 @@
 {
-  "version": "1.25.0",
+  "version": "1.25.1",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.25.1",
+      "type": "tiny",
+      "date": "2026-12-28",
+      "title": "Bake Pop/Zoom Text via Kinetic RGBA MOV & Fix Preview Topbar Contrast",
+      "changes": [
+        "Moved pop, zoom_in, and zoom_out text animations into KINETIC_TEXT_ANIMS so they bake via frame-accurate Canvas2D RGBA .mov (the exact same reliable overlay path as typewriter) with zero FFmpeg scale=eval=frame issues, exact box-center scaling, and no double-dimming when dimBackdrop > 0",
+        "Bumped text asset cache key to v2 and EXPORT_CHUNK_CACHE_SCHEMA to 3 to automatically invalidate older cached PNG/MOV overlays and chunks",
+        "Fixed Export Video Preview topbar button contrast (Path, Fullscreen, Close) in Light Theme so buttons remain clearly visible against the dark bar without hovering"
+      ]
+    },
     {
       "version": "1.25.0",
       "type": "minor",

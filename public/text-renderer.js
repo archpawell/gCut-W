@@ -38,7 +38,7 @@
     'tracking_expand',
   ];
 
-  const KINETIC_TEXT_ANIMS = ['typewriter', 'tracking_expand'];
+  const KINETIC_TEXT_ANIMS = ['typewriter', 'tracking_expand', 'pop', 'zoom_in', 'zoom_out'];
   const ALLOWED_TEXT_LAYERS = ['above_fx', 'under_fx'];
   const ALLOWED_TEXT_ALIGNS = ['left', 'center', 'right'];
 
@@ -936,7 +936,7 @@
     const c = normalizeTextClip(rawClip);
     const kinetic = isKineticTextClip(c);
     const payload = {
-      v: 1,
+      v: 2,
       w: Math.round(Number(width) || 1920),
       h: Math.round(Number(height) || 1080),
       template: c.template,
@@ -1058,14 +1058,14 @@
       const introFrames = [];
       for (let i = 0; i < inFrames; i++) {
         ctx.clearRect(0, 0, outW, outH);
-        drawTextClipFrame(ctx, c, outW, outH, (i + 0.5) / outFps, durSec, { fps: outFps });
+        drawTextClipFrame(ctx, c, outW, outH, (i + 0.5) / outFps, durSec, { skipDimBackdrop: true, fps: outFps });
         introFrames.push(canvasToPngBase64(canvas));
       }
 
       let midPngBase64 = null;
       if (totalFrames > inFrames + outFrames) {
         ctx.clearRect(0, 0, outW, outH);
-        drawTextClipFrame(ctx, c, outW, outH, durSec * 0.5, durSec, { staticMode: true, fps: outFps });
+        drawTextClipFrame(ctx, c, outW, outH, durSec * 0.5, durSec, { staticMode: true, skipDimBackdrop: true, fps: outFps });
         midPngBase64 = canvasToPngBase64(canvas);
       }
 
@@ -1074,7 +1074,7 @@
       for (let i = 0; i < outFrames; i++) {
         const f = outStart + i;
         ctx.clearRect(0, 0, outW, outH);
-        drawTextClipFrame(ctx, c, outW, outH, (f + 0.5) / outFps, durSec, { fps: outFps });
+        drawTextClipFrame(ctx, c, outW, outH, (f + 0.5) / outFps, durSec, { skipDimBackdrop: true, fps: outFps });
         outroFrames.push(canvasToPngBase64(canvas));
       }
 
