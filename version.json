@@ -1,11 +1,22 @@
 {
-  "version": "1.25.1",
+  "version": "1.25.2",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.25.2",
+      "type": "tiny",
+      "date": "2026-12-28",
+      "title": "Fix Stale server.py Restart on Update & Harden Text Asset Kind Matching",
+      "changes": [
+        "Fixed One-Click Update self-restart on Windows by having the old server.py close its listening socket and exit itself (os._exit(0)) instead of relying solely on taskkill, with the restart helper waiting for the port to clear before relaunching server.py",
+        "Added bootId, bootVersion, diskVersion, and restartRequired to /api/health and /api/system/status so updates wait for the new server.py instance before reloading and warn if an older server.py process is still running after a manual file update",
+        "Hardened text overlay asset lookup (_resolve_text_asset_path, _make_text_stage, and runExportJob) to verify exact .mov/.png asset kind and fall back cleanly between .mov and .png files on disk"
+      ]
+    },
     {
       "version": "1.25.1",
       "type": "tiny",

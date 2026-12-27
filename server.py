@@ -466,6 +466,10 @@ def load_local_version_info():
     return default_info
 
 
+SERVER_BOOT_ID = secrets.token_hex(8)
+SERVER_BOOT_VERSION = load_local_version_info().get('version') or '1.0.0'
+
+
 def parse_semver_tuple(version_str):
     s = str(version_str or '').strip().lstrip('vV')
     nums = []
@@ -5937,11 +5941,15 @@ def _resolve_text_asset_path(tc, text_assets_dir):
     ah = tc.get('assetHash') or ''
     if not ah or not RE_SAFE_TEXT_ASSET_HASH.match(str(ah)):
         return None
-    ext = '.mov' if is_kinetic_text_overlay(tc) else '.png'
-    candidate = os.path.realpath(os.path.join(tdir_real, '{}{}'.format(ah, ext)))
-    if not candidate.startswith(tdir_real + os.sep):
-        return None
-    return candidate if (os.path.isfile(candidate) and os.path.getsize(candidate) > 0) else None
+    pref_ext = '.mov' if is_kinetic_text_overlay(tc) else '.png'
+    alt_ext = '.png' if pref_ext == '.mov' else '.mov'
+    for ext in (pref_ext, alt_ext):
+        candidate = os.path.realpath(os.path.join(tdir_real, '{}{}'.format(ah, ext)))
+        if not candidate.startswith(tdir_real + os.sep):
+            continue
+        if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
+            return candidate
+    return None
 
 
 def normalize_filter_opacity(val):
@@ -9347,7 +9355,7 @@ def _build_segment_ffmpeg_spec(
                     )
                     return
 
-                if is_kinetic_text_overlay(tc):
+                if str(tc.get('assetPath') or '').lower().endswith('.mov'):
                     tp_ready = 'vtxt_r_{}'.format(idx_t)
                     trim_str = (
                         "trim=start={sk:.6f}:duration={sd:.6f}".format(sk=skip_sec, sd=seg_dur)
@@ -13970,8 +13978,13 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
 
         if req_path == '/api/system/status':
             ver_info = load_local_version_info()
+            disk_ver = ver_info['version']
             return self.send_json(200, {
-                'version': ver_info['version'],
+                'version': disk_ver,
+                'bootId': SERVER_BOOT_ID,
+                'bootVersion': SERVER_BOOT_VERSION,
+                'diskVersion': disk_ver,
+                'restartRequired': bool(disk_ver != SERVER_BOOT_VERSION),
                 'changelog': ver_info['changelog'],
                 'ffmpegFound': bool(ffmpeg_path),
                 'ffprobeFound': bool(ffprobe_path),
@@ -14009,11 +14022,17 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             return self.send_json(200, check_remote_update(), head_only=head_only)
 
         if req_path == '/api/health':
+            disk_ver = load_local_version_info().get('version') or SERVER_BOOT_VERSION
             return self.send_json(200, {
                 'ok': True,
                 'app': APP_NAME,
                 'platform': sys.platform,
                 'port': self._active_port(),
+                'pid': os.getpid(),
+                'bootId': SERVER_BOOT_ID,
+                'bootVersion': SERVER_BOOT_VERSION,
+                'diskVersion': disk_ver,
+                'restartRequired': bool(disk_ver != SERVER_BOOT_VERSION),
                 'ts': int(time.time() * 1000),
             }, head_only=head_only)
 
@@ -15310,39 +15329,48 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             active_port = self._active_port()
             old_pid = os.getpid()
             update_log = update_log_path
-            self.send_json(200, {'ok': True, 'status': 'restarting', 'port': active_port, 'logFile': update_log})
+            srv_obj = getattr(self, 'server', None)
+            self.send_json(200, {
+                'ok': True,
+                'status': 'restarting',
+                'port': active_port,
+                'oldBootId': SERVER_BOOT_ID,
+                'logFile': update_log,
+            })
 
             helper_path = os.path.join(tempfile.gettempdir(), 'gcut_w_restart_{}.py'.format(secrets.token_hex(4)))
             helper_code = (
-                'import os, socket, subprocess, sys, time\n'
+                'import os, signal, socket, subprocess, sys, time\n'
                 'old_pid = {old_pid}\n'
                 'port = {port}\n'
                 'app_dir = {app_dir!r}\n'
                 'py_exe = {py_exe!r}\n'
                 'log_path = {log_path!r}\n'
                 'self_path = {self_path!r}\n'
-                'time.sleep(0.4)\n'
-                'try:\n'
-                '    if sys.platform == "win32":\n'
-                '        subprocess.run(["taskkill", "/PID", str(old_pid), "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)\n'
-                '    else:\n'
-                '        import signal; os.kill(old_pid, signal.SIGTERM)\n'
-                'except Exception:\n'
-                '    pass\n'
-                'for _ in range(35):\n'
+                'for attempt in range(60):\n'
                 '    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n'
                 '    s.settimeout(0.15)\n'
                 '    busy = (s.connect_ex(("127.0.0.1", port)) == 0)\n'
                 '    s.close()\n'
                 '    if not busy:\n'
                 '        break\n'
+                '    if attempt == 10:\n'
+                '        try:\n'
+                '            os.kill(old_pid, signal.SIGTERM)\n'
+                '        except Exception:\n'
+                '            pass\n'
+                '        if sys.platform == "win32":\n'
+                '            try:\n'
+                '                subprocess.run(["taskkill", "/PID", str(old_pid), "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)\n'
+                '            except Exception:\n'
+                '                pass\n'
                 '    time.sleep(0.15)\n'
                 'env = os.environ.copy()\n'
                 'env["GCUT_NO_OPEN"] = "1"\n'
                 'env["PORT"] = str(port)\n'
                 'flags = (0x00000008 | 0x00000200 | 0x08000000) if sys.platform == "win32" else 0\n'
                 'with open(log_path, "ab") as lf:\n'
-                '    subprocess.Popen([py_exe, os.path.join(app_dir, "server.py")], cwd=app_dir, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf, close_fds=True, creationflags=flags)\n'
+                '    subprocess.Popen([py_exe, "-u", os.path.join(app_dir, "server.py")], cwd=app_dir, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf, close_fds=True, creationflags=flags)\n'
                 'try:\n'
                 '    os.unlink(self_path)\n'
                 'except Exception:\n'
@@ -15372,6 +15400,13 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 else:
                     popen_kw['start_new_session'] = True
                 subprocess.Popen([sys.executable, helper_path], **popen_kw)
+                time.sleep(0.25)
+                if srv_obj is not None:
+                    try:
+                        srv_obj.socket.close()
+                    except Exception:
+                        pass
+                os._exit(0)
 
             threading.Thread(target=launch_restart, daemon=True).start()
         except Exception as exc:

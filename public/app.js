@@ -20682,9 +20682,10 @@
       }
       el.updateOverlay?.classList.remove('hidden');
 
-      await apiJson('/api/system/update', { method: 'POST' });
+      const updateRes = await apiJson('/api/system/update', { method: 'POST' });
+      const prevBootId = updateRes?.oldBootId || state.systemStatus?.bootId || null;
 
-      // Wait briefly for shutdown, then poll /api/health every 1 second until server returns
+      // Wait briefly for shutdown, then poll /api/health every 1 second until the new server instance returns
       await new Promise((r) => setTimeout(r, 1000));
       const deadline = Date.now() + 60000;
       while (Date.now() < deadline) {
@@ -20692,7 +20693,7 @@
           const res = await fetch('/api/health', { cache: 'no-store' });
           if (res.ok) {
             const payload = await res.json().catch(() => null);
-            if (payload && payload.ok) {
+            if (payload && payload.ok && (!prevBootId || (payload.bootId && payload.bootId !== prevBootId))) {
               if (el.updateOverlayTitle) {
                 el.updateOverlayTitle.textContent = 'Update complete! Reloading gCut-W...';
               }
@@ -21219,6 +21220,13 @@
       state.systemStatus = await apiJson('/api/system/status');
       if (state.systemStatus && state.systemStatus.csrfToken) {
         state.csrfToken = state.systemStatus.csrfToken;
+      }
+      if (state.systemStatus?.restartRequired && !state.staleServerWarned) {
+        state.staleServerWarned = true;
+        showToast(
+          `gCut-W was updated to v${state.systemStatus.diskVersion} on disk, but server.py v${state.systemStatus.bootVersion} is still running. Close gCut-W and run start.bat to restart.`,
+          'warn'
+        );
       }
       syncToolStatusIndicators();
       if (el.exportModal && !el.exportModal.classList.contains('hidden')) {
@@ -23287,7 +23295,11 @@
         } catch (_) {
           existingMap = {};
         }
-        const missingHashes = uniqueHashes.filter((h) => !existingMap[h]);
+        const missingHashes = uniqueHashes.filter((h) => {
+          const tc = clipByHash.get(h);
+          const expectedKind = tr.isKineticTextClip(tc) ? 'mov' : 'png';
+          return existingMap[h] !== expectedKind;
+        });
         for (let i = 0; i < missingHashes.length; i += 1) {
           if (!state.activeExportJob || state.activeExportJob.cancelling) {
             finishExportUIAsCancelled();
