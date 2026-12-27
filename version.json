@@ -1,11 +1,21 @@
 {
-  "version": "1.24.1",
+  "version": "1.24.2",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.24.2",
+      "type": "tiny",
+      "date": "2026-12-27",
+      "title": "Fix 9:16 Shorts Framing for Mirrored Video Segments",
+      "changes": [
+        "Fixed mirrored clip live preview positioning in 9:16 Shorts by inverting horizontal object-position (100 - cropX) before CSS scaleX(-1) so preview matches FFmpeg's post-hflip export framing and pans in the correct direction",
+        "Mirrored both the 16:9 mini-cropper thumbnail and the blurred background canvas when clip.mirrored is enabled, and included mirrored state in their cache keys so toggling Mirror updates immediately"
+      ]
+    },
     {
       "version": "1.24.1",
       "type": "tiny",

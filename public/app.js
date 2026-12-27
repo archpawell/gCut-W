@@ -15391,6 +15391,7 @@
     const zoomScale = Math.max(1, Math.min(2, sf.zoom / 100));
     const offY = Math.max(-100, Math.min(100, sf.offsetY));
     const posY = Math.max(0, Math.min(100, 50 + offY * 0.5));
+    const objX = clip.mirrored ? (100 - curX) : curX;
 
     player.style.left = '0';
     player.style.width = '100%';
@@ -15398,19 +15399,19 @@
       player.style.height = '56.25%';
       player.style.top = sf.position === 'top' ? '0' : sf.position === 'bottom' ? '43.75%' : '21.875%';
       player.style.objectFit = 'cover';
-      player.style.objectPosition = `${curX.toFixed(1)}% ${posY.toFixed(1)}%`;
+      player.style.objectPosition = `${objX.toFixed(1)}% ${posY.toFixed(1)}%`;
       player.classList.toggle('is-short-inset-border', Boolean(sf.insetBorder));
     } else if (sf.mode === 'fit_16x9') {
       player.style.height = '31.64%';
       player.style.top = sf.position === 'top' ? '0' : sf.position === 'bottom' ? '68.36%' : '34.18%';
       player.style.objectFit = zoomScale > 1.001 ? 'cover' : 'contain';
-      player.style.objectPosition = `${curX.toFixed(1)}% ${posY.toFixed(1)}%`;
+      player.style.objectPosition = `${objX.toFixed(1)}% ${posY.toFixed(1)}%`;
       player.classList.toggle('is-short-inset-border', Boolean(sf.insetBorder));
     } else {
       player.style.top = '0';
       player.style.height = '100%';
       player.style.objectFit = 'cover';
-      player.style.objectPosition = `${curX.toFixed(1)}% ${posY.toFixed(1)}%`;
+      player.style.objectPosition = `${objX.toFixed(1)}% ${posY.toFixed(1)}%`;
       player.classList.remove('is-short-inset-border');
     }
 
@@ -15473,7 +15474,7 @@
     const mh = isImg ? media.naturalHeight : media.videoHeight;
     if (!mw || !mh || (!isImg && media.readyState < 2)) return;
     const mediaPos = isImg ? 'img' : Number(media.currentTime || 0).toFixed(2);
-    const key = `BLUR:${clip.id}:${mediaPos}:${sf.blurStrength}:${sf.bgDim}`;
+    const key = `BLUR:${clip.id}:${clip.mirrored ? 1 : 0}:${mediaPos}:${sf.blurStrength}:${sf.bgDim}`;
     if (!state.isPlaying && state.lastShortBackdropKey === key) return;
     state.lastShortBackdropKey = key;
 
@@ -15491,6 +15492,10 @@
     ctx.clearRect(0, 0, cw, ch);
     const blurPx = Math.max(2, Math.round(sf.blurStrength * 0.42));
     ctx.filter = `blur(${blurPx}px)`;
+    if (clip.mirrored) {
+      ctx.translate(cw, 0);
+      ctx.scale(-1, 1);
+    }
     ctx.drawImage(media, dx, dy, dw, dh);
     ctx.restore();
     if (sf.bgDim > 0) {
@@ -15547,15 +15552,21 @@
     const mw = media ? (isImg ? media.naturalWidth : media.videoWidth) : 0;
     const mh = media ? (isImg ? media.naturalHeight : media.videoHeight) : 0;
     if (!media || !mw || !mh || (!isImg && media.readyState < 2)) return;
-    const key = `${clip?.id || ''}:${isImg ? 'img' : Number(media.currentTime || 0).toFixed(2)}`;
+    const key = `${clip?.id || ''}:${clip?.mirrored ? 1 : 0}:${isImg ? 'img' : Number(media.currentTime || 0).toFixed(2)}`;
     if (state.lastShortMiniFrameKey === key) return;
     state.lastShortMiniFrameKey = key;
     const ctx = el.sfMiniCropCanvas.getContext('2d');
     if (!ctx) return;
     const cw = el.sfMiniCropCanvas.width;
     const ch = el.sfMiniCropCanvas.height;
+    ctx.save();
     ctx.clearRect(0, 0, cw, ch);
+    if (clip?.mirrored) {
+      ctx.translate(cw, 0);
+      ctx.scale(-1, 1);
+    }
     ctx.drawImage(media, 0, 0, cw, ch);
+    ctx.restore();
   }
 
   function renderShortFramingPanel() {
