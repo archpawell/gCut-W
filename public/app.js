@@ -3979,6 +3979,7 @@
     }
     renderSourcesList();
     renderAllTimelineClips();
+    drawTimelineRuler();
     const revClips = (state.project.tracks?.track1 || []).filter((c) => c.sourceId === updatedSrc.id && c.reversed);
     if (revClips.length > 0) ensureReversedVideoForClips(revClips);
     if (!state.isPlaying) {
@@ -4298,6 +4299,7 @@
       syncProjectFpsUI();
       renderSourcesList();
       renderAllTimelineClips();
+      drawTimelineRuler();
       scheduleStaleAiMorphRegens();
       if (!state.isPlaying) syncPreviewAtCurrentFrame();
       closeProjectSettingsModal();
@@ -4349,6 +4351,7 @@
       syncProjectFpsUI();
       renderSourcesList();
       renderAllTimelineClips();
+      drawTimelineRuler();
       scheduleStaleAiMorphRegens();
       if (!state.isPlaying) syncPreviewAtCurrentFrame();
       if (!fromExport) {
@@ -9992,6 +9995,20 @@
   // -------------------------------------------------------------------------
   // Timeline Rendering, Dragging & Trimming
   // -------------------------------------------------------------------------
+  function getClip48RulerColor(clip, src, isDark) {
+    if (!clip || !src || src.missing || src.mediaType !== 'video' || isImageSource(src)) {
+      return null;
+    }
+    const cfg48 = getClipEffective48Config(clip);
+    if (!cfg48.enabled || cfg48.keep24) return null;
+    if (!isSourceReady48(src, cfg48.engine)) return null;
+    const usedRife = cfg48.engine === 'rife' && !isSourceNatively48(src);
+    if (usedRife) {
+      return isDark ? '#F472D0' : '#C2185B';
+    }
+    return isDark ? '#4DD0E1' : '#00838F';
+  }
+
   function drawTimelineRuler() {
     const canvas = el.timelineRuler;
     const width = Math.max(el.timelineViewport.clientWidth, Math.ceil((getTotalProjectFrames() + 240) * state.pxPerFrame));
@@ -10065,13 +10082,15 @@
     }
 
     // 2px video-resolution color bar along the bottom of the 24fps ruler (matches Track 1 .tl-clip-res-bar)
+    // and 2px 48fps indicator bar directly above it (magenta = RIFE, cyan = FFmpeg, none = non-48p)
     const track1Clips = state.project?.tracks?.track1 || [];
     for (let i = 0; i < track1Clips.length; i += 1) {
       const clip = track1Clips[i];
       if (!clip) continue;
       const src = getSourceById(clip.sourceId);
       const resMeta = getResolutionBadgeMeta(src);
-      if (!resMeta) continue;
+      const fps48Color = getClip48RulerColor(clip, src, isDark);
+      if (!resMeta && !fps48Color) continue;
       const durFrames = getClipDurationFrames(clip, 'track1');
       const rawStart = clip.timelineStartFrame || 0;
       const visStart = Math.max(0, rawStart);
@@ -10079,8 +10098,14 @@
       const x1 = Math.round(visStart * state.pxPerFrame);
       const x2 = Math.round((visStart + visDur) * state.pxPerFrame);
       const segW = Math.max(1, x2 - x1);
-      ctx.fillStyle = resMeta.color;
-      ctx.fillRect(x1, canvasHeight - 2, segW, 2);
+      if (resMeta) {
+        ctx.fillStyle = resMeta.color;
+        ctx.fillRect(x1, canvasHeight - 2, segW, 2);
+      }
+      if (fps48Color) {
+        ctx.fillStyle = fps48Color;
+        ctx.fillRect(x1, canvasHeight - 4, segW, 2);
+      }
     }
   }
 
@@ -22759,6 +22784,7 @@
         const data = await apiJson(`/api/projects/${state.project.id}/verify-sources`, { method: 'POST' });
         state.project.sources = data.sources;
         renderSourcesList();
+        drawTimelineRuler();
         const missingCount = data.sources.filter((s) => s.missing).length;
         showToast(
           missingCount > 0 ? `${missingCount} source file(s) missing on disk.` : 'All source files verified.',

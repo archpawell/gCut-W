@@ -1,11 +1,21 @@
 {
-  "version": "1.22.0",
+  "version": "1.22.1",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.22.1",
+      "type": "tiny",
+      "date": "2026-12-27",
+      "title": "48 fps Engine Color Line on 24 fps Timeline Ruler",
+      "changes": [
+        "Added a 2 px 48 fps indicator line along the bottom of the 24 fps timeline ruler directly above the existing 2 px Resolution color bar without increasing timeline height (magenta for RIFE AI, cyan for FFmpeg, blank for non-48p, unconverted, keep24, missing, PNG, or unused sources)",
+        "Redraws the timeline ruler immediately when 48 fps interpolation finishes, project FPS settings change, in-use batch conversion completes, or source files are re-verified"
+      ]
+    },
     {
       "version": "1.22.0",
       "type": "minor",
