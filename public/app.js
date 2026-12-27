@@ -12284,20 +12284,21 @@
     return res;
   }
 
-  function applyVideoFiltersOverlay(activeFilters) {
+  function applyVideoFiltersOverlay(activeFilters, whipBlurPx = 0) {
     const af = activeFilters || {};
     const v = {};
     for (const k of ALLOWED_VIDEO_FILTERS) {
       v[k] = Math.max(0, Math.min(100, Number(af[k]) || 0));
     }
     const blurIoWeight = Math.max(0, Math.min(100, Number(af.blurIoWeight) || 0));
+    const whipBlur = Math.max(0, Number(whipBlurPx) || 0);
     const timeSec = Number.isFinite(af.timeSec) ? af.timeSec : 0;
     const hasAnimated =
       v.shake > 0 || v.blur_io > 0 || v.strobe > 0 || v.vhs > 0 || v.retro_dv > 0 ||
       v.film_grain > 0 || v.light_leak > 0 || v.film_dust > 0;
     const key = hasAnimated
-      ? `${v.sepia.toFixed(2)}|${v.bw.toFixed(2)}|${v.fog.toFixed(2)}|${v.shake.toFixed(2)}|${v.halo.toFixed(2)}|${v.chromatic.toFixed(2)}|${v.vhs.toFixed(2)}|${v.retro_dv.toFixed(2)}|${v.film_grain.toFixed(2)}|${v.vignette.toFixed(2)}|${v.blur.toFixed(2)}|${blurIoWeight.toFixed(2)}|${v.light_leak.toFixed(2)}|${v.film_dust.toFixed(2)}|${v.strobe.toFixed(2)}|${timeSec.toFixed(3)}`
-      : `${v.sepia.toFixed(2)}|${v.bw.toFixed(2)}|${v.fog.toFixed(2)}|${v.halo.toFixed(2)}|${v.chromatic.toFixed(2)}|${v.vignette.toFixed(2)}|${v.blur.toFixed(2)}`;
+      ? `${v.sepia.toFixed(2)}|${v.bw.toFixed(2)}|${v.fog.toFixed(2)}|${v.shake.toFixed(2)}|${v.halo.toFixed(2)}|${v.chromatic.toFixed(2)}|${v.vhs.toFixed(2)}|${v.retro_dv.toFixed(2)}|${v.film_grain.toFixed(2)}|${v.vignette.toFixed(2)}|${v.blur.toFixed(2)}|${blurIoWeight.toFixed(2)}|${v.light_leak.toFixed(2)}|${v.film_dust.toFixed(2)}|${v.strobe.toFixed(2)}|${whipBlur.toFixed(2)}|${timeSec.toFixed(3)}`
+      : `${v.sepia.toFixed(2)}|${v.bw.toFixed(2)}|${v.fog.toFixed(2)}|${v.halo.toFixed(2)}|${v.chromatic.toFixed(2)}|${v.vignette.toFixed(2)}|${v.blur.toFixed(2)}|${whipBlur.toFixed(2)}`;
     if (state.lastVideoFilterKey === key) return;
     state.lastVideoFilterKey = key;
 
@@ -12349,7 +12350,7 @@
       if (Math.abs(brMul - 1) > 0.002) parts.push(`brightness(${brMul.toFixed(4)})`);
       if (Math.abs(conMul - 1) > 0.002) parts.push(`contrast(${conMul.toFixed(4)})`);
       if (Math.abs(satMul - 1) > 0.002) parts.push(`saturate(${satMul.toFixed(4)})`);
-      const totalBlurPx = (v.blur / 100) * 10 + (blurIoWeight / 100) * 12;
+      const totalBlurPx = (v.blur / 100) * 10 + (blurIoWeight / 100) * 12 + whipBlur;
       if (totalBlurPx > 0.05) parts.push(`blur(${totalBlurPx.toFixed(2)}px)`);
       if (pChromatic > 0) parts.push('url(#fx-chromatic-filter)');
       el.previewVideoLayer.style.filter = parts.join(' ');
@@ -16654,6 +16655,7 @@
     if (el.previewTransitionOverlay) {
       el.previewTransitionOverlay.style.opacity = '0';
     }
+    state.lastVideoFilterKey = null;
     applyVideoFiltersOverlay(null);
   }
 
@@ -17329,9 +17331,6 @@
       media.classList.remove('sliding-seamless', 'sliding-cover');
     }
     if (el.previewVideoLayer) {
-      if (el.previewVideoLayer.style.filter) {
-        el.previewVideoLayer.style.filter = '';
-      }
       if (el.previewVideoLayer.style.clipPath) {
         el.previewVideoLayer.style.clipPath = '';
       }
@@ -17396,10 +17395,6 @@
       } else {
         trA = `translate3d(0, ${shiftY}px, 0)`;
         trB = `translate3d(0, ${-(spanH - shiftY)}px, 0)`;
-      }
-      if (isWhipTransition(type) && el.previewVideoLayer) {
-        const blurPx = (14 * Math.sin(Math.PI * p)).toFixed(2);
-        el.previewVideoLayer.style.filter = `blur(${blurPx}px)`;
       }
       applyVideoSlotMirror(slotA, clipA, trA, '');
       applyVideoSlotMirror(slotB, clipB, trB, '');
@@ -18155,18 +18150,21 @@
 
     const clampedFrame = Math.max(0, Math.min(Math.max(0, totalT1 - 1), state.playheadFrame));
     const fadeInfo = getActiveFadeOverlayAtFrame(clampedFrame);
+    const bridgeInfo = getActiveAiMorphAtFrame(clampedFrame);
+    const slideInfo = bridgeInfo ? null : getActiveSlideAtFrame(clampedFrame);
+    const whipBlurPx = (slideInfo && isWhipTransition(slideInfo.type))
+      ? 14 * Math.sin(Math.PI * Math.max(0, Math.min(1, Number(slideInfo.progress) || 0)))
+      : 0;
     applyFadeOverlay(fadeInfo);
-    applyVideoFiltersOverlay(getActiveVideoFiltersAtFrame(clampedFrame));
+    applyVideoFiltersOverlay(getActiveVideoFiltersAtFrame(clampedFrame), whipBlurPx);
     renderTextOverlaysAtTime(clampedFrame / FPS);
 
-    const bridgeInfo = getActiveAiMorphAtFrame(clampedFrame);
     if (bridgeInfo) {
       renderAiMorphPreview(bridgeInfo, false);
       return;
     }
     hideBridgePreviewCanvas();
 
-    const slideInfo = getActiveSlideAtFrame(clampedFrame);
     if (slideInfo) {
       if (el.previewStage) el.previewStage.style.background = '';
       state.pausedSwapTarget = null;
@@ -18559,14 +18557,16 @@
     }
 
     const fadeInfo = getActiveFadeOverlayAtFrame(frame);
-    applyFadeOverlay(fadeInfo);
-    applyVideoFiltersOverlay(getActiveVideoFiltersAtFrame(frame, timelineSec));
-    renderTextOverlaysAtTime(timelineSec);
-
     const bridgeInfo = getActiveAiMorphAtFrame(frame, timelineSec);
     const slideInfo = bridgeInfo ? null : getActiveSlideAtFrame(frame, timelineSec);
     const speedInfo = bridgeInfo || slideInfo ? null : getActiveSpeedBurstAtFrame(frame, timelineSec);
     const transInfo = bridgeInfo || slideInfo || speedInfo ? null : getActiveTransformAtFrame(frame);
+    const whipBlurPx = (slideInfo && isWhipTransition(slideInfo.type))
+      ? 14 * Math.sin(Math.PI * Math.max(0, Math.min(1, Number(slideInfo.progress) || 0)))
+      : 0;
+    applyFadeOverlay(fadeInfo);
+    applyVideoFiltersOverlay(getActiveVideoFiltersAtFrame(frame, timelineSec), whipBlurPx);
+    renderTextOverlaysAtTime(timelineSec);
 
     // 1. Track 1 Dual-Player Gap-Free Video Sync & Transitions
     if (bridgeInfo) {

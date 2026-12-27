@@ -1,11 +1,22 @@
 {
-  "version": "1.21.0",
+  "version": "1.21.1",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.21.1",
+      "type": "tiny",
+      "date": "2026-12-27",
+      "title": "Fix Video Filter Preview Cleared on Add/Play & Rename to Filter Min/Max",
+      "changes": [
+        "Fixed a bug where clearSlotTransitionVisuals() wiped previewVideoLayer.style.filter immediately after applyVideoFiltersOverlay() set it, causing CSS-based filters (Sepia, Black & White, Blur, Blur In-Out, Chromatic, etc.) to disappear on add, scrub, and playback",
+        "Composed Whip Pan transition blur directly inside applyVideoFiltersOverlay() so transitions and active Video Filters coexist without overwriting each other, and reset lastVideoFilterKey in clearBlendAndOverlay()",
+        "Renamed the Video Filter controls from 'Transparency Min' / 'Transparency Max' to 'Filter Min' / 'Filter Max'"
+      ]
+    },
     {
       "version": "1.21.0",
       "type": "minor",
