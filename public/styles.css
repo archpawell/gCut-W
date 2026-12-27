@@ -139,7 +139,7 @@ body {
   font-style: normal;
   font-weight: 100 700;
   font-display: block;
-  src: url("/fonts/material-symbols-rounded.woff2?v=20261222e") format("woff2");
+  src: url("/fonts/material-symbols-rounded.woff2?v=20261227h") format("woff2");
 }
 
 @font-face {
@@ -8809,6 +8809,17 @@ body.is-fullscreen .text-inspector-panel {
   background: var(--accent-magenta-soft);
   color: var(--accent-magenta);
   font-weight: 600;
+  height: 28px;
+  padding: 0 9px;
+  gap: 5px;
+}
+
+.shorts-nav-img {
+  height: 15px;
+  width: auto;
+  display: block;
+  flex-shrink: 0;
+  object-fit: contain;
 }
 
 .shorts-nav-btn:hover {

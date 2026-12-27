@@ -11,8 +11,8 @@
     href="https://fonts.googleapis.com/css2?family=Google+Sans+Mono:wght@400;500;600&family=Google+Sans:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="preload" as="font" type="font/woff2" href="/fonts/material-symbols-rounded.woff2?v=20261222f" crossorigin />
-  <link rel="stylesheet" href="/styles.css?v=20261227g" />
+  <link rel="preload" as="font" type="font/woff2" href="/fonts/material-symbols-rounded.woff2?v=20261227h" crossorigin />
+  <link rel="stylesheet" href="/styles.css?v=20261227h" />
 </head>
 <body>
   <!-- Startup Loading Splash (#8) -->
@@ -40,7 +40,7 @@
           <img id="brandLogoImg" src="/LOGO_B.png?v=20261224a" alt="gCut-W" class="brand-logo" />
         </span>
         <span class="brand-title">gCut-W</span>
-        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.24.0</button>
+        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.24.1</button>
       </div>
       <div class="project-pill">
         <span id="activeProjectName" class="project-name-label">Loading...</span>
@@ -53,7 +53,8 @@
           <span>Projects</span>
         </button>
         <button id="shortsNavBtn" type="button" class="btn btn-tonal btn-sm shorts-nav-btn" title="Open or create 9:16 Shorts sub-projects">
-          <span id="shortsNavIcon" class="material-symbols-rounded">smartphone</span>
+          <img id="shortsNavImg" src="/shorts_icon.png?v=20261227h" alt="" class="shorts-nav-img" />
+          <span id="shortsNavIcon" class="material-symbols-rounded hidden">arrow_back</span>
           <span id="shortsNavLabel">Shorts</span>
         </button>
         <button id="shortRecoverMainBtn" type="button" class="btn btn-outlined btn-sm short-recover-btn hidden" title="Recover timeline from Main Project (cancels all Short changes)">
@@ -314,7 +315,6 @@
           <aside id="shortFramingPanel" class="short-framing-panel hidden" aria-label="9:16 Shorts Framing">
             <div class="cg-header">
               <div class="cg-title-row">
-                <span class="material-symbols-rounded" style="color:var(--accent-magenta)">crop_portrait</span>
                 <span class="cg-title">9:16 Framing</span>
               </div>
               <button id="sfResetBtn" type="button" class="btn btn-outlined btn-xs" title="Reset framing for this clip to 9:16 Full Middle" disabled>Reset</button>
@@ -420,8 +420,7 @@
 
             <div class="sf-footer">
               <button id="sfApplyAllBtn" type="button" class="btn btn-tonal btn-sm" style="width:100%;" disabled>
-                <span class="material-symbols-rounded">done_all</span>
-                <span>Apply to All Clips</span>
+                <span>Apply to all</span>
               </button>
             </div>
           </aside>
@@ -3284,7 +3283,7 @@
     <div class="modal-card modal-lg">
       <div class="modal-header">
         <div class="modal-title-row">
-          <span class="material-symbols-rounded" style="color:var(--accent-magenta)">smartphone</span>
+          <img src="/shorts_icon.png?v=20261227h" alt="" class="shorts-nav-img" />
           <h3 id="shortsManagerTitle">9:16 Shorts Sub-Projects</h3>
         </div>
         <button id="closeShortsManagerBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
@@ -3384,7 +3383,7 @@
     </div>
   </div>
 
-  <script src="/text-renderer.js?v=20261227g"></script>
-  <script src="/app.js?v=20261227g"></script>
+  <script src="/text-renderer.js?v=20261227h"></script>
+  <script src="/app.js?v=20261227h"></script>
 </body>
 </html>

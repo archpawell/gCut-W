@@ -1,11 +1,23 @@
 {
-  "version": "1.24.0",
+  "version": "1.24.1",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.24.1",
+      "type": "tiny",
+      "date": "2026-12-27",
+      "title": "Shorts Icon, Local Material Symbols Icons & Playhead-Locked Live Framing",
+      "changes": [
+        "Added custom transparent red filmstrip Shorts icon (public/shorts_icon.png) and kept the top-bar button compact with label 'Shorts'",
+        "Removed the oversized crop_portrait icon from the '9:16 Framing' header and removed done_all from the footer button, shortening its label to 'Apply to all'",
+        "Downloaded and updated the local subsetted Material Symbols Rounded icon font (112 -> 119 icons) to include crop_portrait, delete_forever, delete_outline, delete_sweep, done_all, play_circle, and smartphone so no missing ligature text appears",
+        "Fixed 9:16 Framing target clip selection to always follow the playhead clip first (never a stale selected clip), mirrored framing styles onto LUT preview canvas and both video slots, improved mini-crop grab-offset drag mapping, and saved framing changes immediately on release/change"
+      ]
+    },
     {
       "version": "1.24.0",
       "type": "minor",

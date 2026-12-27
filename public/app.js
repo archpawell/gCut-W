@@ -237,6 +237,7 @@
     customFonts: [],
     textHitBounds: new Map(),
     lastTextRenderKey: null,
+    lastRenderedShortClipId: null,
     textMenuOpen: false,
     textMenuTargetFrame: 0,
     activeTextContextId: null,
@@ -388,6 +389,7 @@
     projectFpsBadgeText: document.getElementById('projectFpsBadgeText'),
     projectsBtn: document.getElementById('projectsBtn'),
     shortsNavBtn: document.getElementById('shortsNavBtn'),
+    shortsNavImg: document.getElementById('shortsNavImg'),
     shortsNavIcon: document.getElementById('shortsNavIcon'),
     shortsNavLabel: document.getElementById('shortsNavLabel'),
     shortRecoverMainBtn: document.getElementById('shortRecoverMainBtn'),
@@ -1950,17 +1952,19 @@
     const isShort = isShortProject();
     if (el.shortsNavBtn) {
       el.shortsNavBtn.classList.toggle('is-main-return', isShort);
-      if (el.shortsNavIcon) el.shortsNavIcon.textContent = isShort ? 'arrow_back' : 'smartphone';
+      if (el.shortsNavImg) el.shortsNavImg.classList.toggle('hidden', isShort);
+      if (el.shortsNavIcon) {
+        el.shortsNavIcon.classList.toggle('hidden', !isShort);
+        el.shortsNavIcon.textContent = 'arrow_back';
+      }
       if (el.shortsNavLabel) {
-        el.shortsNavLabel.textContent = isShort
-          ? 'Main'
-          : state.shortsCountForMain > 0
-            ? `Shorts (${state.shortsCountForMain})`
-            : 'Shorts';
+        el.shortsNavLabel.textContent = isShort ? 'Main' : 'Shorts';
       }
       el.shortsNavBtn.title = isShort
         ? `Return to Main Project${state.project?.parentProjectName ? ` (${state.project.parentProjectName})` : ''}`
-        : 'Open or create 9:16 Shorts sub-projects';
+        : state.shortsCountForMain > 0
+          ? `Open or create 9:16 Shorts sub-projects (${state.shortsCountForMain} existing)`
+          : 'Open or create 9:16 Shorts sub-projects';
     }
     if (el.shortRecoverMainBtn) el.shortRecoverMainBtn.classList.toggle('hidden', !isShort);
     if (el.shortSafeZoneBtn) {
@@ -4920,6 +4924,7 @@
     state.bridgeInflight.clear();
     state.bridgeErrors.clear();
     state.lastBridgeDrawKey = null;
+    state.lastRenderedShortClipId = null;
     state.project = normalizeProjectModel(project);
     state.selectedClip = null;
     state.selectedTrack1ClipIds = [];
@@ -14381,6 +14386,15 @@
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       canvas.style.filter = player.style.filter || '';
       canvas.style.transform = player.style.transform || '';
+      canvas.style.top = player.style.top || '';
+      canvas.style.left = player.style.left || '';
+      canvas.style.width = player.style.width || '';
+      canvas.style.height = player.style.height || '';
+      canvas.style.objectFit = player.style.objectFit || '';
+      canvas.style.objectPosition = player.style.objectPosition || '';
+      canvas.style.transformOrigin = player.style.transformOrigin || '';
+      canvas.style.clipPath = player.style.clipPath || '';
+      canvas.classList.toggle('is-short-inset-border', player.classList.contains('is-short-inset-border'));
       canvas.classList.remove('hidden');
       return true;
     } catch {
@@ -15485,21 +15499,45 @@
     }
   }
 
+  function getShortMiniCropBoxWidthPct(sf) {
+    const zoomScale = Math.max(1, Math.min(2, (Number(sf?.zoom) || 100) / 100));
+    let boxW = 100;
+    if (sf?.mode === 'full_9x16') {
+      boxW = (81 / 256) * 100 / zoomScale;
+    } else if (sf?.mode === 'square_1x1') {
+      boxW = (9 / 16) * 100 / zoomScale;
+    } else {
+      boxW = 100 / zoomScale;
+    }
+    return Math.max(8, Math.min(100, boxW));
+  }
+
+  function getShortFramingTargetClip() {
+    if (!state.project) return null;
+    const t1 = state.project.tracks?.track1 || [];
+    const timelineSec = (state.playheadFrame + 0.01) / FPS;
+    const { active } = getTrack1ClipAtTime(timelineSec);
+    if (active && active.clip) {
+      return { clip: active.clip, source: getSourceById(active.clip.sourceId) };
+    }
+    const activeSlotClipId = state.slotState?.[state.activeVideoSlot]?.clipId;
+    if (activeSlotClipId) {
+      const slotClip = t1.find((c) => c && c.id === activeSlotClipId);
+      if (slotClip) return { clip: slotClip, source: getSourceById(slotClip.sourceId) };
+    }
+    const sel = getSelectedClipObj();
+    if (sel && sel.trackKey === 'track1' && sel.clip) {
+      return { clip: sel.clip, source: sel.source };
+    }
+    return null;
+  }
+
   function renderShortMiniCropPreview(clip) {
     if (!el.sfMiniCropCanvas || !el.sfMiniCropBox || !isShortProject()) return;
     const sf = normalizeShortFrame(clip?.shortFrame);
     const prog = getShortClipFrameProgress(clip);
     const curX = getShortClipCropXAtProgress(sf, prog);
-    const zoomScale = Math.max(1, Math.min(2, sf.zoom / 100));
-    let boxW = 100;
-    if (sf.mode === 'full_9x16') {
-      boxW = (81 / 256) * 100 / zoomScale;
-    } else if (sf.mode === 'square_1x1') {
-      boxW = (9 / 16) * 100 / zoomScale;
-    } else {
-      boxW = 100 / zoomScale;
-    }
-    boxW = Math.max(8, Math.min(100, boxW));
+    const boxW = getShortMiniCropBoxWidthPct(sf);
     const boxLeft = (100 - boxW) * (curX / 100);
     el.sfMiniCropBox.style.width = `${boxW.toFixed(2)}%`;
     el.sfMiniCropBox.style.left = `${boxLeft.toFixed(2)}%`;
@@ -15522,8 +15560,9 @@
 
   function renderShortFramingPanel() {
     if (!el.shortFramingPanel || !isShortProject()) return;
-    const target = getColorGradeTargetClip();
+    const target = getShortFramingTargetClip();
     const clip = target?.clip || null;
+    state.lastRenderedShortClipId = clip ? clip.id : null;
     const hasClip = Boolean(clip);
     if (el.sfResetBtn) el.sfResetBtn.disabled = !hasClip;
     if (el.sfApplyAllBtn) el.sfApplyAllBtn.disabled = !hasClip || (state.project?.tracks?.track1 || []).length <= 1;
@@ -15578,22 +15617,28 @@
     renderShortMiniCropPreview(clip);
   }
 
-  function applyShortFrameUpdate(mutator, { pushUndo = false, save = true } = {}) {
+  function applyShortFrameUpdate(mutator, { pushUndo = false, save = 'now' } = {}) {
     if (!isShortProject()) return;
-    const target = getColorGradeTargetClip();
+    const target = getShortFramingTargetClip();
     if (!target?.clip) return;
     if (pushUndo) pushUndoState();
     const next = cloneShortFrame(target.clip.shortFrame);
     mutator(next);
     target.clip.shortFrame = normalizeShortFrame(next);
-    const activeSlot = state.activeVideoSlot;
-    if (state.slotState[activeSlot]?.clipId === target.clip.id) {
-      applyVideoSlotMirror(activeSlot, target.clip, '', '');
+    for (const slot of ['A', 'B']) {
+      if (state.slotState[slot]?.clipId === target.clip.id) {
+        applyVideoSlotMirror(slot, target.clip, '', '');
+      }
     }
+    renderActiveLutPreviewFrame(target.clip);
     state.lastShortBackdropKey = null;
     renderShortBackdropForActiveSlot(target.clip);
     renderShortFramingPanel();
-    if (save) scheduleAutoSave();
+    if (save === 'now') {
+      flushProjectSaveNow().catch((err) => showToast(`Save failed: ${err.message}`, 'error'));
+    } else if (save === 'auto' || save === true) {
+      scheduleAutoSave();
+    }
   }
 
   function getColorGradeTargetClip() {
@@ -19752,10 +19797,8 @@
 
       setPreviewClipBadge(`${srcA?.name || 'Clip A'} ⇄ ${srcB?.name || 'Clip B'} • ${getTransitionDisplayLabel(type)}`);
       if (isShortProject()) renderShortBackdropForActiveSlot(clipA);
-      if (state.lastRenderedColorClipId !== clipA.id) {
-        renderColorGradingPanel();
-        if (isShortProject()) renderShortFramingPanel();
-      }
+      if (state.lastRenderedColorClipId !== clipA.id) renderColorGradingPanel();
+      if (isShortProject() && state.lastRenderedShortClipId !== clipA.id) renderShortFramingPanel();
       return;
     }
 
@@ -19929,10 +19972,8 @@
     }
 
     setPreviewClipBadge(formatClipBadgeText(clip, src));
-    if (state.lastRenderedColorClipId !== clip.id) {
-      renderColorGradingPanel();
-      if (isShortProject()) renderShortFramingPanel();
-    }
+    if (state.lastRenderedColorClipId !== clip.id) renderColorGradingPanel();
+    if (isShortProject() && state.lastRenderedShortClipId !== clip.id) renderShortFramingPanel();
     if (isShortProject()) {
       renderShortBackdropForActiveSlot(clip);
       renderShortMiniCropPreview(clip);
@@ -20373,10 +20414,8 @@
         if (src) {
           setPreviewClipBadge(formatClipBadgeText(clip, src));
         }
-        if (state.lastRenderedColorClipId !== clip.id) {
-          renderColorGradingPanel();
-          if (isShortProject()) renderShortFramingPanel();
-        }
+        if (state.lastRenderedColorClipId !== clip.id) renderColorGradingPanel();
+        if (isShortProject() && state.lastRenderedShortClipId !== clip.id) renderShortFramingPanel();
         if (isShortProject()) {
           renderShortBackdropForActiveSlot(clip);
         }
@@ -23921,48 +23960,55 @@
       });
     }
     if (el.sfCropXSlider) {
+      el.sfCropXSlider.onpointerdown = () => pushUndoState();
       el.sfCropXSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.cropX = Number(el.sfCropXSlider.value) || 0; }, { pushUndo: false, save: false });
-      el.sfCropXSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.cropX = Number(el.sfCropXSlider.value) || 0; }, { pushUndo: true, save: true });
+      el.sfCropXSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.cropX = Number(el.sfCropXSlider.value) || 0; }, { pushUndo: false, save: 'now' });
     }
     if (el.sfSmoothPanCb) {
       el.sfSmoothPanCb.onchange = () => applyShortFrameUpdate((sf) => {
         sf.endCropX = el.sfSmoothPanCb.checked ? sf.cropX : null;
-      }, { pushUndo: true });
+      }, { pushUndo: true, save: 'now' });
     }
     if (el.sfEndCropXSlider) {
+      el.sfEndCropXSlider.onpointerdown = () => pushUndoState();
       el.sfEndCropXSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.endCropX = Number(el.sfEndCropXSlider.value) || 0; }, { pushUndo: false, save: false });
-      el.sfEndCropXSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.endCropX = Number(el.sfEndCropXSlider.value) || 0; }, { pushUndo: true, save: true });
+      el.sfEndCropXSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.endCropX = Number(el.sfEndCropXSlider.value) || 0; }, { pushUndo: false, save: 'now' });
     }
     if (el.sfZoomSlider) {
+      el.sfZoomSlider.onpointerdown = () => pushUndoState();
       el.sfZoomSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.zoom = Number(el.sfZoomSlider.value) || 100; }, { pushUndo: false, save: false });
-      el.sfZoomSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.zoom = Number(el.sfZoomSlider.value) || 100; }, { pushUndo: true, save: true });
+      el.sfZoomSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.zoom = Number(el.sfZoomSlider.value) || 100; }, { pushUndo: false, save: 'now' });
     }
     if (el.sfOffsetYSlider) {
+      el.sfOffsetYSlider.onpointerdown = () => pushUndoState();
       el.sfOffsetYSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.offsetY = Number(el.sfOffsetYSlider.value) || 0; }, { pushUndo: false, save: false });
-      el.sfOffsetYSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.offsetY = Number(el.sfOffsetYSlider.value) || 0; }, { pushUndo: true, save: true });
+      el.sfOffsetYSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.offsetY = Number(el.sfOffsetYSlider.value) || 0; }, { pushUndo: false, save: 'now' });
     }
     if (el.sfBgColorInput) {
+      el.sfBgColorInput.onpointerdown = () => pushUndoState();
       el.sfBgColorInput.oninput = () => applyShortFrameUpdate((sf) => { sf.bgType = 'solid'; sf.bgColor = el.sfBgColorInput.value || '#000000'; }, { pushUndo: false, save: false });
-      el.sfBgColorInput.onchange = () => applyShortFrameUpdate((sf) => { sf.bgType = 'solid'; sf.bgColor = el.sfBgColorInput.value || '#000000'; }, { pushUndo: true, save: true });
+      el.sfBgColorInput.onchange = () => applyShortFrameUpdate((sf) => { sf.bgType = 'solid'; sf.bgColor = el.sfBgColorInput.value || '#000000'; }, { pushUndo: false, save: 'now' });
     }
     if (el.sfBlurSlider) {
+      el.sfBlurSlider.onpointerdown = () => pushUndoState();
       el.sfBlurSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.blurStrength = Number(el.sfBlurSlider.value) || 28; }, { pushUndo: false, save: false });
-      el.sfBlurSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.blurStrength = Number(el.sfBlurSlider.value) || 28; }, { pushUndo: true, save: true });
+      el.sfBlurSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.blurStrength = Number(el.sfBlurSlider.value) || 28; }, { pushUndo: false, save: 'now' });
     }
     if (el.sfBgDimSlider) {
+      el.sfBgDimSlider.onpointerdown = () => pushUndoState();
       el.sfBgDimSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.bgDim = Number(el.sfBgDimSlider.value) || 0; }, { pushUndo: false, save: false });
-      el.sfBgDimSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.bgDim = Number(el.sfBgDimSlider.value) || 0; }, { pushUndo: true, save: true });
+      el.sfBgDimSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.bgDim = Number(el.sfBgDimSlider.value) || 0; }, { pushUndo: false, save: 'now' });
     }
     if (el.sfInsetBorderCb) {
-      el.sfInsetBorderCb.onchange = () => applyShortFrameUpdate((sf) => { sf.insetBorder = Boolean(el.sfInsetBorderCb.checked); }, { pushUndo: true });
+      el.sfInsetBorderCb.onchange = () => applyShortFrameUpdate((sf) => { sf.insetBorder = Boolean(el.sfInsetBorderCb.checked); }, { pushUndo: true, save: 'now' });
     }
     if (el.sfResetBtn) {
-      el.sfResetBtn.onclick = () => applyShortFrameUpdate((sf) => { Object.assign(sf, cloneShortFrame(null)); }, { pushUndo: true });
+      el.sfResetBtn.onclick = () => applyShortFrameUpdate((sf) => { Object.assign(sf, cloneShortFrame(null)); }, { pushUndo: true, save: 'now' });
     }
     if (el.sfApplyAllBtn) {
       el.sfApplyAllBtn.onclick = () => {
         if (!isShortProject()) return;
-        const target = getColorGradeTargetClip();
+        const target = getShortFramingTargetClip();
         if (!target?.clip) return;
         pushUndoState();
         const template = cloneShortFrame(target.clip.shortFrame);
@@ -23970,31 +24016,52 @@
           c.shortFrame = cloneShortFrame(template);
         }
         renderShortFramingPanel();
-        applyVideoSlotMirror(state.activeVideoSlot, target.clip, '', '');
+        for (const slot of ['A', 'B']) {
+          if (state.slotState[slot]?.clipId === target.clip.id) {
+            applyVideoSlotMirror(slot, target.clip, '', '');
+          }
+        }
+        renderActiveLutPreviewFrame(target.clip);
         state.lastShortBackdropKey = null;
         renderShortBackdropForActiveSlot(target.clip);
-        scheduleAutoSave();
+        flushProjectSaveNow().catch((err) => showToast(`Save failed: ${err.message}`, 'error'));
         showToast(`Applied 9:16 framing to all ${(state.project.tracks?.track1 || []).length} clips.`, 'success');
       };
     }
     if (el.sfMiniCropWrap) {
       el.sfMiniCropWrap.addEventListener('mousedown', (e) => {
         if (e.button !== 0 || !isShortProject()) return;
-        const target = getColorGradeTargetClip();
+        const target = getShortFramingTargetClip();
         if (!target?.clip) return;
         e.preventDefault();
         pushUndoState();
         const rect = el.sfMiniCropWrap.getBoundingClientRect();
+        const sf0 = normalizeShortFrame(target.clip.shortFrame);
+        const boxW = getShortMiniCropBoxWidthPct(sf0);
+        const prog0 = getShortClipFrameProgress(target.clip);
+        const editEndX = sf0.endCropX !== null && sf0.endCropX !== undefined && prog0 >= 0.5;
+        const curX0 = editEndX ? sf0.endCropX : sf0.cropX;
+        const curBoxLeftPct = (100 - boxW) * (curX0 / 100);
+        const clickPct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+        const insideBox = clickPct >= curBoxLeftPct && clickPct <= curBoxLeftPct + boxW;
+        const grabOffsetPct = insideBox ? (clickPct - curBoxLeftPct) : (boxW / 2);
+
         const updateFromEvent = (ev) => {
-          const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
-          applyShortFrameUpdate((sf) => { sf.cropX = Math.round(frac * 200) / 2; }, { pushUndo: false, save: false });
+          const ptrPct = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+          const maxLeft = Math.max(0.001, 100 - boxW);
+          const newLeft = Math.max(0, Math.min(maxLeft, ptrPct - grabOffsetPct));
+          const nextX = Math.round((newLeft / maxLeft) * 200) / 2;
+          applyShortFrameUpdate((sf) => {
+            if (editEndX) sf.endCropX = nextX;
+            else sf.cropX = nextX;
+          }, { pushUndo: false, save: false });
         };
         updateFromEvent(e);
         const onMove = (me) => updateFromEvent(me);
         const onUp = () => {
           window.removeEventListener('mousemove', onMove);
           window.removeEventListener('mouseup', onUp);
-          scheduleAutoSave();
+          flushProjectSaveNow().catch((err) => showToast(`Save failed: ${err.message}`, 'error'));
         };
         window.addEventListener('mousemove', onMove);
         window.addEventListener('mouseup', onUp);
@@ -25436,17 +25503,20 @@
         const hit = entries.find(([, b]) => px >= b.x - 16 && px <= b.x + b.w + 16 && py >= b.y - 16 && py <= b.y + b.h + 16);
         if (!hit) {
           if (isShortProject()) {
-            const target = getColorGradeTargetClip();
+            const target = getShortFramingTargetClip();
             if (!target?.clip) return;
             const sfStart = normalizeShortFrame(target.clip.shortFrame);
             if (sfStart.mode === 'fit_16x9' && sfStart.zoom <= 100) return;
             e.preventDefault();
             pushUndoState();
+            const prog0 = getShortClipFrameProgress(target.clip);
+            const editEndX = sfStart.endCropX !== null && sfStart.endCropX !== undefined && prog0 >= 0.5;
             state.sfStageDrag = {
               clipId: target.clip.id,
               startX: e.clientX,
               startY: e.clientY,
-              origCropX: sfStart.cropX,
+              editEndX,
+              origCropX: editEndX ? sfStart.endCropX : sfStart.cropX,
               origOffY: sfStart.offsetY,
             };
             const onMovePan = (me) => {
@@ -25454,7 +25524,9 @@
               const dx = me.clientX - state.sfStageDrag.startX;
               const dy = me.clientY - state.sfStageDrag.startY;
               applyShortFrameUpdate((sf) => {
-                sf.cropX = Math.max(0, Math.min(100, Math.round((state.sfStageDrag.origCropX - dx * 0.35) * 2) / 2));
+                const nextX = Math.max(0, Math.min(100, Math.round((state.sfStageDrag.origCropX - dx * 0.35) * 2) / 2));
+                if (state.sfStageDrag.editEndX) sf.endCropX = nextX;
+                else sf.cropX = nextX;
                 if (sf.zoom > 100) {
                   sf.offsetY = Math.max(-100, Math.min(100, Math.round(state.sfStageDrag.origOffY - dy * 0.45)));
                 }
@@ -25464,7 +25536,7 @@
               window.removeEventListener('mousemove', onMovePan);
               window.removeEventListener('mouseup', onUpPan);
               state.sfStageDrag = null;
-              scheduleAutoSave();
+              flushProjectSaveNow().catch((err) => showToast(`Save failed: ${err.message}`, 'error'));
             };
             window.addEventListener('mousemove', onMovePan);
             window.addEventListener('mouseup', onUpPan);
