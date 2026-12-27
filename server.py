@@ -5934,9 +5934,10 @@ def _resolve_text_asset_path(tc, text_assets_dir):
     if not text_assets_dir:
         return None
     tdir_real = os.path.realpath(text_assets_dir)
+    tdir_norm = os.path.normcase(tdir_real)
     if isinstance(tc.get('assetPath'), str) and tc['assetPath'].strip():
         cand_real = os.path.realpath(tc['assetPath'].strip())
-        if cand_real.startswith(tdir_real + os.sep) and os.path.isfile(cand_real) and os.path.getsize(cand_real) > 0:
+        if os.path.normcase(cand_real).startswith(tdir_norm + os.sep) and os.path.isfile(cand_real) and os.path.getsize(cand_real) > 0:
             return cand_real
     ah = tc.get('assetHash') or ''
     if not ah or not RE_SAFE_TEXT_ASSET_HASH.match(str(ah)):
@@ -5945,7 +5946,7 @@ def _resolve_text_asset_path(tc, text_assets_dir):
     alt_ext = '.png' if pref_ext == '.mov' else '.mov'
     for ext in (pref_ext, alt_ext):
         candidate = os.path.realpath(os.path.join(tdir_real, '{}{}'.format(ah, ext)))
-        if not candidate.startswith(tdir_real + os.sep):
+        if not os.path.normcase(candidate).startswith(tdir_norm + os.sep):
             continue
         if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
             return candidate
@@ -9903,9 +9904,33 @@ def build_export_pipeline(project, paths_obj, options):
             if tc['startFrame'] >= total_track1_frames:
                 continue
             if not _resolve_text_asset_path(tc, text_assets_dir):
+                ah = str(tc.get('assetHash') or '').strip()
+                mov_sz = 0
+                png_sz = 0
+                if text_assets_dir and ah and RE_SAFE_TEXT_ASSET_HASH.match(ah):
+                    mp = os.path.join(text_assets_dir, ah + '.mov')
+                    pp = os.path.join(text_assets_dir, ah + '.png')
+                    try:
+                        if os.path.isfile(mp):
+                            mov_sz = os.path.getsize(mp)
+                    except OSError:
+                        mov_sz = 0
+                    try:
+                        if os.path.isfile(pp):
+                            png_sz = os.path.getsize(pp)
+                    except OSError:
+                        png_sz = 0
                 raise ValueError(
-                    'Missing baked text overlay asset for "{}". Please retry Export from the gCut UI.'.format(
-                        (tc.get('text') or tc.get('template') or 'Text').splitlines()[0][:40]
+                    'Missing baked text overlay asset for "{}". Please retry Export from the gCut UI. '
+                    '[server=v{}, id={}, hash={}, sent={}, kinetic={}, mov={}B, png={}B]'.format(
+                        (tc.get('text') or tc.get('template') or 'Text').splitlines()[0][:40],
+                        SERVER_BOOT_VERSION,
+                        tc.get('id') or 'none',
+                        ah or 'none',
+                        len(text_asset_hashes),
+                        bool(is_kinetic_text_overlay(tc)),
+                        mov_sz,
+                        png_sz,
                     )
                 )
 
@@ -14449,7 +14474,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 with open(tmp, 'wb') as f:
                     f.write(blob)
                 safe_replace(tmp, dest)
-                return self.send_json(200, {'assetHash': asset_hash, 'kind': 'png', 'sizeBytes': len(blob)})
+                if not os.path.isfile(dest) or os.path.getsize(dest) <= 0:
+                    raise RuntimeError('Saved PNG text overlay asset is empty')
+                return self.send_json(200, {'assetHash': asset_hash, 'kind': 'png', 'sizeBytes': os.path.getsize(dest)})
 
             if mode == 'kinetic':
                 if not ffmpeg_path:
@@ -14508,10 +14535,13 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                         tmp_mov,
                     ]
                     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180, **_win_popen_kwargs())
-                    if proc.returncode != 0 or not os.path.isfile(tmp_mov):
+                    if proc.returncode != 0 or not os.path.isfile(tmp_mov) or os.path.getsize(tmp_mov) <= 0:
                         raise RuntimeError((proc.stderr or 'FFmpeg kinetic text bake failed').strip()[-400:])
                     safe_replace(tmp_mov, dest_mov)
-                    return self.send_json(200, {'assetHash': asset_hash, 'kind': 'mov', 'sizeBytes': os.path.getsize(dest_mov)})
+                    dest_size = os.path.getsize(dest_mov) if os.path.isfile(dest_mov) else 0
+                    if dest_size <= 0:
+                        raise RuntimeError('Saved kinetic text overlay asset is empty')
+                    return self.send_json(200, {'assetHash': asset_hash, 'kind': 'mov', 'sizeBytes': dest_size})
                 finally:
                     safe_rmtree(tmp_dir, ignore_errors=True)
                     if os.path.exists(tmp_mov):
@@ -15347,12 +15377,26 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 'py_exe = {py_exe!r}\n'
                 'log_path = {log_path!r}\n'
                 'self_path = {self_path!r}\n'
-                'for attempt in range(60):\n'
+                'def _port_busy(p):\n'
                 '    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n'
                 '    s.settimeout(0.15)\n'
-                '    busy = (s.connect_ex(("127.0.0.1", port)) == 0)\n'
+                '    b4 = (s.connect_ex(("127.0.0.1", p)) == 0)\n'
                 '    s.close()\n'
-                '    if not busy:\n'
+                '    if b4:\n'
+                '        return True\n'
+                '    if getattr(socket, "has_ipv6", False):\n'
+                '        try:\n'
+                '            s6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)\n'
+                '            s6.settimeout(0.15)\n'
+                '            b6 = (s6.connect_ex(("::1", p, 0, 0)) == 0)\n'
+                '            s6.close()\n'
+                '            if b6:\n'
+                '                return True\n'
+                '        except OSError:\n'
+                '            pass\n'
+                '    return False\n'
+                'for attempt in range(60):\n'
+                '    if not _port_busy(port):\n'
                 '        break\n'
                 '    if attempt == 10:\n'
                 '        try:\n'
@@ -15401,9 +15445,12 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     popen_kw['start_new_session'] = True
                 subprocess.Popen([sys.executable, helper_path], **popen_kw)
                 time.sleep(0.25)
-                if srv_obj is not None:
+                servers_to_close = list(_active_http_servers)
+                if srv_obj is not None and srv_obj not in servers_to_close:
+                    servers_to_close.append(srv_obj)
+                for srv_item in servers_to_close:
                     try:
-                        srv_obj.socket.close()
+                        srv_item.socket.close()
                     except Exception:
                         pass
                 os._exit(0)
@@ -20178,9 +20225,22 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             return self.send_json(500, {'error': str(exc)})
 
 
+_active_http_servers = []
+
+
 class GCutHTTPServer(ThreadingHTTPServer):
-    allow_reuse_address = True
+    allow_reuse_address = (sys.platform != 'win32')
     daemon_threads = True
+
+    def server_bind(self):
+        if sys.platform == 'win32':
+            excl_opt = getattr(socket, 'SO_EXCLUSIVEADDRUSE', None)
+            if excl_opt is not None:
+                try:
+                    self.socket.setsockopt(socket.SOL_SOCKET, excl_opt, 1)
+                except OSError:
+                    pass
+        super().server_bind()
 
     def handle_error(self, request, client_address):
         _, exc, _ = sys.exc_info()
@@ -20230,11 +20290,22 @@ def main():
 
     init_runtime()
     host = os.environ.get('GCUT_HOST', '127.0.0.1')
-    server = GCutHTTPServer((host, PORT), GCutRequestHandler)
+    try:
+        server = GCutHTTPServer((host, PORT), GCutRequestHandler)
+    except OSError as exc:
+        print(
+            'ERROR: Could not bind {}:{} ({}). Another gCut-W / Python process is already listening on port {}. '
+            'Close it (or end python.exe in Task Manager) and run start.bat.'.format(host, PORT, exc, PORT),
+            flush=True,
+        )
+        sys.exit(1)
+    _active_http_servers.clear()
+    _active_http_servers.append(server)
     ipv6_server = None
     if host in ('127.0.0.1', 'localhost') and getattr(socket, 'has_ipv6', False):
         try:
             ipv6_server = GCutHTTPServerIPv6(('::1', PORT), GCutRequestHandler)
+            _active_http_servers.append(ipv6_server)
             threading.Thread(target=ipv6_server.serve_forever, name='ipv6-http', daemon=True).start()
             print('Bound IPv6 loopback [::1]:{}'.format(PORT), flush=True)
         except OSError as exc:

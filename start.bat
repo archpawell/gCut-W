@@ -28,7 +28,15 @@ if not exist "%~dp0server.py" (
 )
 
 call :Log "Checking port %PORT% for existing listeners..."
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$port = %PORT%; $log = $env:LOG_FILE; $pids = @(); try { $pids = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) } catch {}; if (-not $pids -or $pids.Count -eq 0) { $lines = netstat -ano 2>$null | Select-String -Pattern (':\s*' + $port + '\s+.*LISTENING\s+(\d+)\s*$'); foreach ($l in $lines) { if ($l.Matches.Count -gt 0) { $pids += [int]$l.Matches[0].Groups[1].Value } }; $pids = @($pids | Select-Object -Unique) }; foreach ($p in $pids) { if ($p -and $p -ne $PID -and $p -gt 0) { $msg = '[LAUNCHER] Stopping previous gCut-W instance on port ' + $port + ' (PID: ' + $p + ')...'; Write-Host $msg; Add-Content -LiteralPath $log -Value $msg -Encoding UTF8; Stop-Process -Id $p -Force -ErrorAction SilentlyContinue } }; if ($pids.Count -gt 0) { for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 150; $busy = $null; try { $busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue } catch {}; if (-not $busy) { break } } }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$port = %PORT%; $log = $env:LOG_FILE; $pids = @(); try { $pids = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) } catch {}; if (-not $pids -or $pids.Count -eq 0) { $lines = netstat -ano 2>$null | Select-String -Pattern (':\s*' + $port + '\s+.*LISTENING\s+(\d+)\s*$'); foreach ($l in $lines) { if ($l.Matches.Count -gt 0) { $pids += [int]$l.Matches[0].Groups[1].Value } }; $pids = @($pids | Select-Object -Unique) }; foreach ($p in $pids) { if ($p -and $p -ne $PID -and $p -gt 0) { $msg = '[LAUNCHER] Stopping previous gCut-W instance on port ' + $port + ' (PID: ' + $p + ')...'; Write-Host $msg; Add-Content -LiteralPath $log -Value $msg -Encoding UTF8; Stop-Process -Id $p -Force -ErrorAction SilentlyContinue } }; if ($pids.Count -gt 0) { for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 150; $busy = $null; try { $busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue } catch {}; if (-not $busy) { break } }; $still = @(); try { $still = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) } catch {}; if (-not $still -or $still.Count -eq 0) { $rlines = netstat -ano 2>$null | Select-String -Pattern (':\s*' + $port + '\s+.*LISTENING\s+(\d+)\s*$'); foreach ($rl in $rlines) { if ($rl.Matches.Count -gt 0) { $still += [int]$rl.Matches[0].Groups[1].Value } }; $still = @($still | Select-Object -Unique) }; if ($still -and $still.Count -gt 0) { $smsg = '[LAUNCHER] ERROR: Port ' + $port + ' is still held by PID(s): ' + ($still -join ', ') + '. End python.exe in Task Manager and rerun start.bat.'; Write-Host $smsg; Add-Content -LiteralPath $log -Value $smsg -Encoding UTF8; exit 2 } }"
+
+if "%ERRORLEVEL%"=="2" (
+  call :Log "ERROR: Could not free port %PORT%. Close all gCut-W windows or end python.exe in Task Manager, then run start.bat again."
+  echo.
+  echo See log: %LOG_FILE%
+  pause
+  exit /b 1
+)
 
 set "PY_EXE="
 set "PY_ARGS="

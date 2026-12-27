@@ -2,6 +2,7 @@
   'use strict';
 
   const FPS = 24;
+  const UI_EXPECTED_VERSION = '1.25.3';
   const MAX_IMPORT_BATCH = 10;
   const MAX_PNG_BATCH = 50;
   const SNAP_PX_THRESHOLD = 8;
@@ -211,6 +212,7 @@
     tagPopoverProjectId: null,
     historyByProject: new Map(), // projectId -> { undo: string[], redo: string[] }
     saveTimer: null,
+    saveInFlightPromise: null,
     isDirty: false,
 
     selectedClip: null, // { trackKey, clipId }
@@ -383,6 +385,9 @@
     ffmpegBanner: document.getElementById('ffmpegBanner'),
     ffmpegBannerText: document.getElementById('ffmpegBannerText'),
     bannerOpenToolsBtn: document.getElementById('bannerOpenToolsBtn'),
+    staleServerBanner: document.getElementById('staleServerBanner'),
+    staleServerBannerText: document.getElementById('staleServerBannerText'),
+    bannerCheckServerBtn: document.getElementById('bannerCheckServerBtn'),
     masterAudioBtn: document.getElementById('masterAudioBtn'),
     toolsSetupBtn: document.getElementById('toolsSetupBtn'),
     toolsSetupStatusDot: document.getElementById('toolsSetupStatusDot'),
@@ -3410,15 +3415,31 @@
       clearTimeout(state.saveTimer);
       state.saveTimer = null;
     }
+    if (state.saveInFlightPromise) {
+      try {
+        await state.saveInFlightPromise;
+      } catch {
+        // Proceed with fresh authoritative flush below
+      }
+    }
+    if (!state.project) return;
     const targetProjectId = state.project.id;
     setSaveBadge('saving');
-    await apiJson(`/api/projects/${targetProjectId}`, {
+    const putPromise = apiJson(`/api/projects/${targetProjectId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(buildProjectSavePayload()),
     });
-    state.isDirty = false;
-    setSaveBadge('saved');
+    state.saveInFlightPromise = putPromise;
+    try {
+      await putPromise;
+      state.isDirty = false;
+      setSaveBadge('saved');
+    } finally {
+      if (state.saveInFlightPromise === putPromise) {
+        state.saveInFlightPromise = null;
+      }
+    }
   }
 
   function scheduleAutoSave() {
@@ -3428,17 +3449,32 @@
     if (state.saveTimer) clearTimeout(state.saveTimer);
     const targetProjectId = state.project.id;
     state.saveTimer = setTimeout(async () => {
+      state.saveTimer = null;
       if (!state.project || state.project.id !== targetProjectId) return;
+      if (state.saveInFlightPromise) {
+        try {
+          await state.saveInFlightPromise;
+        } catch {
+          // Continue with latest state
+        }
+        if (!state.project || state.project.id !== targetProjectId || !state.isDirty) return;
+      }
+      const putPromise = apiJson(`/api/projects/${targetProjectId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildProjectSavePayload()),
+      });
+      state.saveInFlightPromise = putPromise;
       try {
-        await apiJson(`/api/projects/${targetProjectId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildProjectSavePayload()),
-        });
+        await putPromise;
         state.isDirty = false;
         setSaveBadge('saved');
       } catch (err) {
         showToast(`Auto-save failed: ${err.message}`, 'error');
+      } finally {
+        if (state.saveInFlightPromise === putPromise) {
+          state.saveInFlightPromise = null;
+        }
       }
     }, 2000);
   }
@@ -20687,13 +20723,13 @@
 
       // Wait briefly for shutdown, then poll /api/health every 1 second until the new server instance returns
       await new Promise((r) => setTimeout(r, 1000));
-      const deadline = Date.now() + 60000;
+      const deadline = Date.now() + 45000;
       while (Date.now() < deadline) {
         try {
           const res = await fetch('/api/health', { cache: 'no-store' });
           if (res.ok) {
             const payload = await res.json().catch(() => null);
-            if (payload && payload.ok && (!prevBootId || (payload.bootId && payload.bootId !== prevBootId))) {
+            if (payload && payload.ok && payload.bootId && (!prevBootId || payload.bootId !== prevBootId)) {
               if (el.updateOverlayTitle) {
                 el.updateOverlayTitle.textContent = 'Update complete! Reloading gCut-W...';
               }
@@ -20708,11 +20744,11 @@
       }
 
       if (el.updateOverlayTitle) {
-        el.updateOverlayTitle.textContent = 'Server is taking longer than expected...';
+        el.updateOverlayTitle.textContent = 'Manual server restart required';
       }
       if (el.updateOverlaySub) {
         el.updateOverlaySub.textContent =
-          'Please refresh the page manually or check %TEMP%\\gcut_w_update.log.';
+          'Close the gCut-W window (or end python.exe in Task Manager), double-click start.bat, then refresh this tab.';
       }
       if (el.updateAppBtn) el.updateAppBtn.disabled = false;
     } catch (err) {
@@ -21214,6 +21250,44 @@
     }
   }
 
+  function getStaleServerInfo(statusOrHealth) {
+    if (!statusOrHealth || typeof statusOrHealth !== 'object') {
+      return { stale: false, runningVersion: '', diskVersion: UI_EXPECTED_VERSION, pid: null };
+    }
+    const diskVer = String(statusOrHealth.diskVersion || statusOrHealth.version || UI_EXPECTED_VERSION).replace(/^v/i, '');
+    const pid = statusOrHealth.pid || null;
+    if (!statusOrHealth.bootId) {
+      return { stale: true, runningVersion: '< v1.25.2', diskVersion: diskVer || UI_EXPECTED_VERSION, pid };
+    }
+    const bootVer = String(statusOrHealth.bootVersion || '').replace(/^v/i, '');
+    if (
+      statusOrHealth.restartRequired ||
+      (bootVer && diskVer && bootVer !== diskVer) ||
+      (bootVer && bootVer !== UI_EXPECTED_VERSION)
+    ) {
+      return { stale: true, runningVersion: bootVer ? `v${bootVer}` : '< v1.25.2', diskVersion: diskVer || UI_EXPECTED_VERSION, pid };
+    }
+    return { stale: false, runningVersion: bootVer ? `v${bootVer}` : '', diskVersion: diskVer || UI_EXPECTED_VERSION, pid };
+  }
+
+  function syncStaleServerBanner(statusOrHealth) {
+    const info = getStaleServerInfo(statusOrHealth);
+    if (info.stale) {
+      const pidNote = info.pid ? `, PID ${info.pid}` : '';
+      const msg = `gCut-W UI is v${UI_EXPECTED_VERSION}, but older server.py (${info.runningVersion}${pidNote}) is still running in memory. Close gCut-W console (or end python.exe in Task Manager), double-click start.bat, and refresh this tab.`;
+      if (el.staleServerBannerText) el.staleServerBannerText.textContent = msg;
+      el.staleServerBanner?.classList.remove('hidden');
+      if (!state.staleServerWarned) {
+        state.staleServerWarned = true;
+        showToast(msg, 'warn');
+      }
+    } else {
+      el.staleServerBanner?.classList.add('hidden');
+      state.staleServerWarned = false;
+    }
+    return info;
+  }
+
   let _hwProbePollInFlight = false;
   async function refreshSystemStatusSnapshot() {
     try {
@@ -21221,13 +21295,7 @@
       if (state.systemStatus && state.systemStatus.csrfToken) {
         state.csrfToken = state.systemStatus.csrfToken;
       }
-      if (state.systemStatus?.restartRequired && !state.staleServerWarned) {
-        state.staleServerWarned = true;
-        showToast(
-          `gCut-W was updated to v${state.systemStatus.diskVersion} on disk, but server.py v${state.systemStatus.bootVersion} is still running. Close gCut-W and run start.bat to restart.`,
-          'warn'
-        );
-      }
+      syncStaleServerBanner(state.systemStatus);
       syncToolStatusIndicators();
       if (el.exportModal && !el.exportModal.classList.contains('hidden')) {
         syncCustomExportModalHints(false);
@@ -23256,19 +23324,47 @@
     syncExportModalRunningUI(true);
 
     try {
+      // Preflight check: catch stale or un-restarted server.py before baking/exporting
+      try {
+        const hRes = await fetch('/api/health', { cache: 'no-store' });
+        if (hRes.ok) {
+          const hData = await hRes.json().catch(() => null);
+          const staleInfo = syncStaleServerBanner(hData);
+          if (staleInfo.stale) {
+            throw new Error(
+              `Restart required before exporting: gCut-W UI is v${UI_EXPECTED_VERSION}, but older server.py (${staleInfo.runningVersion}${staleInfo.pid ? `, PID ${staleInfo.pid}` : ''}) is still running in memory. Close all gCut-W windows (or end python.exe in Task Manager), double-click start.bat, and refresh this tab.`
+            );
+          }
+        }
+      } catch (healthErr) {
+        if (healthErr && String(healthErr.message || '').startsWith('Restart required')) {
+          throw healthErr;
+        }
+      }
+
+      // Normalize and deduplicate text clip IDs before saving and baking
+      const tr = getTextRenderer();
+      if (!exportPayload.audioOnly && tr && Array.isArray(state.project.texts) && state.project.texts.length > 0) {
+        const seenTextIds = new Set();
+        state.project.texts = state.project.texts.map((tc) => {
+          const norm = tr.normalizeTextClip(tc);
+          if (!norm.id || seenTextIds.has(norm.id)) {
+            norm.id = tr.normalizeTextClip({ ...norm, id: '' }).id;
+          }
+          seenTextIds.add(norm.id);
+          return norm;
+        });
+      }
+
       await flushProjectSaveNow();
       if (!state.activeExportJob || state.activeExportJob.cancelling) {
         finishExportUIAsCancelled();
         return;
       }
 
-      // Pre-bake active text overlays (Canvas2D -> PNG / kinetic RGBA .mov) before starting FFmpeg export
-      const tr = getTextRenderer();
-      const totalT1ForText = getTotalTrack1Frames();
+      // Pre-bake all visible text overlays (Canvas2D -> PNG / kinetic RGBA .mov) before starting FFmpeg export
       const activeTexts = (!exportPayload.audioOnly && tr)
-        ? (state.project.texts || []).filter(
-            (tc) => (Number(tc.opacity ?? 1) > 0.001) && (tc.startFrame || 0) < totalT1ForText
-          )
+        ? (state.project.texts || []).filter((tc) => Number(tc.opacity ?? 1) > 0.001)
         : [];
       if (activeTexts.length > 0 && tr) {
         const fallbackRes = isShortProject() ? '1080x1920' : '1920x1080';
@@ -23278,10 +23374,13 @@
         const outFps = state.project.targetFps === 48 ? 48 : 24;
         const hashByTextId = {};
         const clipByHash = new Map();
+        const idsByHash = new Map();
         for (const tc of activeTexts) {
           const ah = tr.computeTextAssetKey(tc, outW, outH, outFps);
           hashByTextId[tc.id] = ah;
           if (!clipByHash.has(ah)) clipByHash.set(ah, tc);
+          if (!idsByHash.has(ah)) idsByHash.set(ah, []);
+          idsByHash.get(ah).push(tc.id);
         }
         const uniqueHashes = Array.from(clipByHash.keys());
         let existingMap = {};
@@ -23309,11 +23408,17 @@
           const tc = clipByHash.get(h);
           el.exportStatusText.textContent = `Rendering text overlays (${i + 1}/${missingHashes.length})...`;
           const baked = await tr.bakeTextAssetForExport(tc, outW, outH, outFps);
-          await apiJson(`/api/projects/${activeProjectId}/text-assets`, {
+          const uploadRes = await apiJson(`/api/projects/${activeProjectId}/text-assets`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(baked),
           });
+          if (!uploadRes || !uploadRes.assetHash || Number(uploadRes.sizeBytes || 0) <= 0) {
+            throw new Error('Baked text overlay asset was empty on server — please retry Export.');
+          }
+          for (const tid of (idsByHash.get(h) || [])) {
+            hashByTextId[tid] = uploadRes.assetHash;
+          }
         }
         exportPayload.textAssetHashes = hashByTextId;
       }
@@ -27066,6 +27171,24 @@
     // Mastering Tools Setup Modal & Banner Trigger
     if (el.toolsSetupBtn) el.toolsSetupBtn.onclick = openToolsSetupModal;
     if (el.bannerOpenToolsBtn) el.bannerOpenToolsBtn.onclick = openToolsSetupModal;
+    if (el.bannerCheckServerBtn) {
+      el.bannerCheckServerBtn.onclick = async () => {
+        try {
+          const res = await fetch('/api/health', { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const payload = await res.json().catch(() => null);
+          const info = getStaleServerInfo(payload);
+          if (!info.stale) {
+            window.location.reload();
+          } else {
+            syncStaleServerBanner(payload);
+            showToast(`Older server.py (${info.runningVersion}${info.pid ? `, PID ${info.pid}` : ''}) is still running — restart via start.bat.`, 'warn');
+          }
+        } catch (err) {
+          showToast(`Server check failed: ${err.message}`, 'error');
+        }
+      };
+    }
     if (el.closeToolsSetupBtn) el.closeToolsSetupBtn.onclick = closeToolsSetupModal;
     if (el.toolsSetupDoneBtn) el.toolsSetupDoneBtn.onclick = closeToolsSetupModal;
     if (el.reverifyAllToolsBtn) el.reverifyAllToolsBtn.onclick = () => verifyToolsOnBackend('');
@@ -27779,6 +27902,7 @@
         el.ffmpegBanner.classList.remove('hidden');
       }
       syncToolStatusIndicators();
+      syncStaleServerBanner(state.systemStatus);
       if (state.systemStatus?.hwSupport?.probed === false) {
         pollHwProbeUntilReady();
       }

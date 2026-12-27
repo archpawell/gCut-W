@@ -12,7 +12,7 @@
     rel="stylesheet"
   />
   <link rel="preload" as="font" type="font/woff2" href="/fonts/material-symbols-rounded.woff2?v=20261227h" crossorigin />
-  <link rel="stylesheet" href="/styles.css?v=20261228c" />
+  <link rel="stylesheet" href="/styles.css?v=20261228d" />
 </head>
 <body>
   <!-- Startup Loading Splash (#8) -->
@@ -32,6 +32,13 @@
     <button id="bannerOpenToolsBtn" type="button" class="btn btn-outlined btn-sm" style="margin-left:auto;">Open Tools Setup</button>
   </div>
 
+  <!-- Stale Server Warning Banner -->
+  <div id="staleServerBanner" class="system-banner hidden" role="alert">
+    <span class="material-symbols-rounded">sync_problem</span>
+    <span id="staleServerBannerText">gCut-W files were updated, but an older server.py process is still running in memory. Close gCut-W (or end python.exe in Task Manager) and double-click start.bat.</span>
+    <button id="bannerCheckServerBtn" type="button" class="btn btn-outlined btn-sm" style="margin-left:auto;">Recheck</button>
+  </div>
+
   <!-- Top Application Toolbar -->
   <header class="top-toolbar">
     <div class="toolbar-left">
@@ -40,7 +47,7 @@
           <img id="brandLogoImg" src="/LOGO_B.png?v=20261224a" alt="gCut-W" class="brand-logo" />
         </span>
         <span class="brand-title">gCut-W</span>
-        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.24.3</button>
+        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.25.3</button>
       </div>
       <div class="project-pill">
         <span id="activeProjectName" class="project-name-label">Loading...</span>
@@ -3442,7 +3449,7 @@
     </div>
   </div>
 
-  <script src="/text-renderer.js?v=20261228c"></script>
-  <script src="/app.js?v=20261228c"></script>
+  <script src="/text-renderer.js?v=20261228d"></script>
+  <script src="/app.js?v=20261228d"></script>
 </body>
 </html>

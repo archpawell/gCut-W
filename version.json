@@ -1,11 +1,22 @@
 {
-  "version": "1.25.2",
+  "version": "1.25.3",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.25.3",
+      "type": "tiny",
+      "date": "2026-12-28",
+      "title": "Prevent Windows Port Dual-Bind, Detect Stale server.py & Harden Text Baking",
+      "changes": [
+        "Fixed Windows port dual-binding by switching GCutHTTPServer to SO_EXCLUSIVEADDRUSE (allow_reuse_address = False on Windows) and closing both IPv4 and IPv6 listening sockets on self-restart so an older server.py can never stay hidden behind a new instance",
+        "Added immediate stale-server detection on app startup, status refresh, and export preflight (including detecting < v1.25.2 servers lacking bootId), displaying a persistent warning banner and clear restart instructions before exporting, plus fixed triggerAppUpdate() not to reload prematurely when upgrading from < v1.25.2",
+        "Hardened text overlay export pipeline: serialized project auto-save vs export flush, normalized and deduplicated text clip IDs before saving, baked all visible text overlays without boundary drops, verified non-zero uploaded asset sizes, made Windows _resolve_text_asset_path case-safe, and added diagnostic metadata to missing-asset errors"
+      ]
+    },
     {
       "version": "1.25.2",
       "type": "tiny",
