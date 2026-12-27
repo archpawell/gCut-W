@@ -1,11 +1,21 @@
 {
-  "version": "1.24.2",
+  "version": "1.24.3",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.24.3",
+      "type": "tiny",
+      "date": "2026-12-27",
+      "title": "Fix Text Overlays Not Saving in Shorts & Main Auto-Save",
+      "changes": [
+        "Extracted shared buildProjectSavePayload() so scheduleAutoSave() and flushProjectSaveNow() always include texts (scheduleAutoSave previously omitted texts, causing added/edited/moved/deleted text overlays to disappear on reload or project switch)",
+        "Flushed pending unsaved edits before switching projects (including Shorts <-> Main) and before creating a new Short, and cleared stale save timers on Recover from Main and active project deletion"
+      ]
+    },
     {
       "version": "1.24.2",
       "type": "tiny",

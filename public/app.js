@@ -3370,6 +3370,22 @@
     }
   }
 
+  function buildProjectSavePayload() {
+    return {
+      name: state.project.name,
+      snapEnabled: state.project.snapEnabled,
+      rippleSyncAudio: state.project.rippleSyncAudio,
+      targetFps: state.project.targetFps === 48 ? 48 : 24,
+      interpolationEngine: state.project.interpolationEngine === 'rife' ? 'rife' : 'ffmpeg',
+      sources: state.project.sources,
+      tracks: state.project.tracks,
+      trackMuted: state.project.trackMuted || { track0: false, track2: false, track3: false, track4: false },
+      transitions: state.project.transitions || [],
+      filters: state.project.filters || [],
+      texts: state.project.texts || [],
+    };
+  }
+
   async function flushProjectSaveNow() {
     if (!state.project) return;
     if (state.saveTimer) {
@@ -3381,19 +3397,7 @@
     await apiJson(`/api/projects/${targetProjectId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: state.project.name,
-        snapEnabled: state.project.snapEnabled,
-        rippleSyncAudio: state.project.rippleSyncAudio,
-        targetFps: state.project.targetFps === 48 ? 48 : 24,
-        interpolationEngine: state.project.interpolationEngine === 'rife' ? 'rife' : 'ffmpeg',
-        sources: state.project.sources,
-        tracks: state.project.tracks,
-        trackMuted: state.project.trackMuted || { track0: false, track2: false, track3: false, track4: false },
-        transitions: state.project.transitions || [],
-        filters: state.project.filters || [],
-        texts: state.project.texts || [],
-      }),
+      body: JSON.stringify(buildProjectSavePayload()),
     });
     state.isDirty = false;
     setSaveBadge('saved');
@@ -3411,18 +3415,7 @@
         await apiJson(`/api/projects/${targetProjectId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: state.project.name,
-            snapEnabled: state.project.snapEnabled,
-            rippleSyncAudio: state.project.rippleSyncAudio,
-            targetFps: state.project.targetFps === 48 ? 48 : 24,
-            interpolationEngine: state.project.interpolationEngine === 'rife' ? 'rife' : 'ffmpeg',
-            sources: state.project.sources,
-            tracks: state.project.tracks,
-            trackMuted: state.project.trackMuted || { track0: false, track2: false, track3: false, track4: false },
-            transitions: state.project.transitions || [],
-            filters: state.project.filters || [],
-          }),
+          body: JSON.stringify(buildProjectSavePayload()),
         });
         state.isDirty = false;
         setSaveBadge('saved');
@@ -4911,6 +4904,13 @@
   // Project Management & Projects Hub Modal
   // -------------------------------------------------------------------------
   async function loadProject(projectId) {
+    if (state.project && (state.isDirty || state.saveTimer)) {
+      try {
+        await flushProjectSaveNow();
+      } catch (err) {
+        showToast(`Could not save pending changes before switching: ${err.message}`, 'warn');
+      }
+    }
     stopPlayback();
     exitSourcePreview({ restorePreview: false });
     releaseAllMediaBuffers();
@@ -5155,6 +5155,9 @@
     const keepTexts = Boolean(el.newShortKeepTextsCb?.checked);
     if (el.createShortBtn) el.createShortBtn.disabled = true;
     try {
+      if (state.isDirty || state.saveTimer) {
+        await flushProjectSaveNow();
+      }
       const res = await apiJson(`/api/projects/${encodeURIComponent(state.project.id)}/shorts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -5230,6 +5233,11 @@
     if (!state.project || !isShortProject()) return;
     const keepTexts = Boolean(el.recoverShortKeepTextsCb?.checked);
     if (el.confirmRecoverShortBtn) el.confirmRecoverShortBtn.disabled = true;
+    if (state.saveTimer) {
+      clearTimeout(state.saveTimer);
+      state.saveTimer = null;
+    }
+    state.isDirty = false;
     try {
       const res = await apiJson(`/api/projects/${encodeURIComponent(state.project.id)}/recover-from-main`, {
         method: 'POST',
@@ -5878,6 +5886,11 @@
     syncDeleteProjectConfirmBtn();
     try {
       if (state.project?.id === proj.id) {
+        if (state.saveTimer) {
+          clearTimeout(state.saveTimer);
+          state.saveTimer = null;
+        }
+        state.isDirty = false;
         releaseProjectMediaHandles(null);
         await new Promise((r) => setTimeout(r, 80));
       }
