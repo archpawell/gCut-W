@@ -220,7 +220,9 @@
     selectedTextId: null,
     expandedPreviewActive: false,
     interpQueueOpen: false,
+    interpQueueStarting: false,
     interpBatchCancelling: false,
+    pendingAutoInterpAfterScale2k: new Map(),
     recentInterpHistory: new Map(),
     interpBatchCompletedCount: 0,
     reverseBatchCompletedCount: 0,
@@ -383,6 +385,8 @@
     saveStatusText: document.getElementById('saveStatusText'),
     appStartupSplash: document.getElementById('appStartupSplash'),
     interpStatusBadge: document.getElementById('interpStatusBadge'),
+    interpStatusLoader: document.getElementById('interpStatusLoader'),
+    interpStatusPauseIcon: document.getElementById('interpStatusPauseIcon'),
     interpStatusText: document.getElementById('interpStatusText'),
     reverseStatusBadge: document.getElementById('reverseStatusBadge'),
     reverseStatusText: document.getElementById('reverseStatusText'),
@@ -417,6 +421,8 @@
     interpQueueList: document.getElementById('interpQueueList'),
     interpCleanQueueBtn: document.getElementById('interpCleanQueueBtn'),
     interpCleanQueueLabel: document.getElementById('interpCleanQueueLabel'),
+    interpStartQueueBtn: document.getElementById('interpStartQueueBtn'),
+    interpStartQueueLabel: document.getElementById('interpStartQueueLabel'),
     interpCancelAllBtn: document.getElementById('interpCancelAllBtn'),
     interpCancelAllLabel: document.getElementById('interpCancelAllLabel'),
     scale2kQueuePopover: document.getElementById('scale2kQueuePopover'),
@@ -1027,6 +1033,12 @@
     closeProjectSettingsModalBtn: document.getElementById('closeProjectSettingsModalBtn'),
     projectSettingsFpsSelect: document.getElementById('projectSettingsFpsSelect'),
     projectSettingsEngineSelect: document.getElementById('projectSettingsEngineSelect'),
+    projectSettingsAutoModePill: document.getElementById('projectSettingsAutoModePill'),
+    projectSettingsAutoUpscaleCb: document.getElementById('projectSettingsAutoUpscaleCb'),
+    projectSettingsAutoUpscaleEngineSelect: document.getElementById('projectSettingsAutoUpscaleEngineSelect'),
+    projectSettingsAutoInterp48Cb: document.getElementById('projectSettingsAutoInterp48Cb'),
+    projectSettingsAutoInterp48EngineSelect: document.getElementById('projectSettingsAutoInterp48EngineSelect'),
+    projectSettingsAutoProcessNote: document.getElementById('projectSettingsAutoProcessNote'),
     projectSettingsRifeStatus: document.getElementById('projectSettingsRifeStatus'),
     projectSettingsRifeText: document.getElementById('projectSettingsRifeText'),
     projectSettingsConvertBox: document.getElementById('projectSettingsConvertBox'),
@@ -1859,6 +1871,18 @@
     project.isMergeTarget = project.mergedInto ? false : Boolean(project.isMergeTarget);
     project.targetFps = Math.round(Number(project.targetFps)) === 48 ? 48 : 24;
     project.interpolationEngine = String(project.interpolationEngine || '').trim().toLowerCase() === 'rife' ? 'rife' : 'ffmpeg';
+    const rawAp = project.autoProcessNew && typeof project.autoProcessNew === 'object' ? project.autoProcessNew : {};
+    const rawAutoUpEng = String(rawAp.upscaleEngine || 'nvidia_cuda').trim().toLowerCase();
+    const validAutoUpEngs = ['nvidia_cuda', 'pytorch_cuda', 'realesrgan', 'realcugan', 'waifu2x', 'mpv_shaders'];
+    project.autoProcessNew = {
+      upscale2k: Boolean(rawAp.upscale2k),
+      interp48: Boolean(rawAp.interp48),
+      upscaleEngine: validAutoUpEngs.includes(rawAutoUpEng) ? rawAutoUpEng : 'nvidia_cuda',
+      interpEngine:
+        rawAp.interpEngine !== undefined
+          ? (String(rawAp.interpEngine || '').trim().toLowerCase() === 'rife' ? 'rife' : 'ffmpeg')
+          : project.interpolationEngine,
+    };
     const t1ListNorm = Array.isArray(project.tracks?.track1) ? project.tracks.track1 : [];
     const firstT1Id = t1ListNorm.length > 0 && t1ListNorm[0]?.id ? t1ListNorm[0].id : null;
     const lastT1Id = t1ListNorm.length > 0 && t1ListNorm[t1ListNorm.length - 1]?.id ? t1ListNorm[t1ListNorm.length - 1].id : null;
@@ -3161,6 +3185,22 @@
     return state.project?.interpolationEngine === 'rife' ? 'rife' : 'ffmpeg';
   }
 
+  function getProjectAutoProcessNew() {
+    const ap = state.project?.autoProcessNew;
+    const defInterp = getProjectInterpEngine();
+    if (!ap || typeof ap !== 'object') {
+      return { upscale2k: false, interp48: false, upscaleEngine: 'nvidia_cuda', interpEngine: defInterp };
+    }
+    const uEng = String(ap.upscaleEngine || 'nvidia_cuda').trim().toLowerCase();
+    const validUp = ['nvidia_cuda', 'pytorch_cuda', 'realesrgan', 'realcugan', 'waifu2x', 'mpv_shaders'];
+    return {
+      upscale2k: Boolean(ap.upscale2k),
+      interp48: Boolean(ap.interp48),
+      upscaleEngine: validUp.includes(uEng) ? uEng : 'nvidia_cuda',
+      interpEngine: ap.interpEngine === 'rife' ? 'rife' : 'ffmpeg',
+    };
+  }
+
   function isSourceNatively48(src) {
     return Boolean(src && Number(src.sourceFps) >= 47.5);
   }
@@ -3210,7 +3250,7 @@
       return state.activeInterpolations.get(getInterpJobKey(sourceId, engine)) || null;
     }
     for (const j of state.activeInterpolations.values()) {
-      if (j && j.sourceId === sourceId && (j.status === 'queued' || j.status === 'running')) {
+      if (j && j.sourceId === sourceId && (j.status === 'pending' || j.status === 'queued' || j.status === 'running')) {
         return j;
       }
     }
@@ -3430,30 +3470,42 @@
   function renderInterpQueuePopover() {
     if (!el.interpQueueList) return;
     const active = Array.from(state.activeInterpolations.values()).filter(
-      (j) => j && (j.status === 'queued' || j.status === 'running')
+      (j) => j && (j.status === 'pending' || j.status === 'queued' || j.status === 'running')
     );
+    const rank = (s) => (s === 'running' ? 0 : s === 'queued' ? 1 : 2);
     active.sort((a, b) => {
-      const ra = a.status === 'running' ? 0 : 1;
-      const rb = b.status === 'running' ? 0 : 1;
+      const ra = rank(a.status);
+      const rb = rank(b.status);
       if (ra !== rb) return ra - rb;
       return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
     });
     const activeKeys = new Set(active.map((j) => getInterpJobKey(j.sourceId, j.engine)));
     const activeCount = active.length;
+    const pendingCount = active.filter((j) => j.status === 'pending').length;
     const queuedCount = active.filter((j) => j.status === 'queued').length;
+    const waitingCount = queuedCount + pendingCount;
 
     if (el.interpQueueTitleText) {
       el.interpQueueTitleText.textContent =
         activeCount > 0 ? `48 fps Conversion Queue (${activeCount})` : '48 fps Conversion Queue';
     }
+    if (el.interpStartQueueBtn) {
+      el.interpStartQueueBtn.disabled =
+        state.interpQueueStarting || state.interpBatchCancelling || pendingCount === 0;
+    }
+    if (el.interpStartQueueLabel) {
+      el.interpStartQueueLabel.textContent = pendingCount > 0 ? `Start (${pendingCount})` : 'Start';
+    }
     if (el.interpCleanQueueBtn) {
-      el.interpCleanQueueBtn.disabled = state.interpBatchCancelling || queuedCount === 0;
+      el.interpCleanQueueBtn.disabled =
+        state.interpBatchCancelling || state.interpQueueStarting || waitingCount === 0;
     }
     if (el.interpCleanQueueLabel) {
-      el.interpCleanQueueLabel.textContent = queuedCount > 0 ? `Clean Queue (${queuedCount})` : 'Clean Queue';
+      el.interpCleanQueueLabel.textContent = waitingCount > 0 ? `Clean Queue (${waitingCount})` : 'Clean Queue';
     }
     if (el.interpCancelAllBtn) {
-      el.interpCancelAllBtn.disabled = state.interpBatchCancelling || activeCount === 0;
+      el.interpCancelAllBtn.disabled =
+        state.interpBatchCancelling || state.interpQueueStarting || activeCount === 0;
     }
     if (el.interpCancelAllLabel) {
       el.interpCancelAllLabel.textContent = activeCount > 0 ? `Cancel All (${activeCount})` : 'Cancel All';
@@ -3476,6 +3528,7 @@
           const engText = isRife ? 'RIFE' : 'FFmpeg';
           const isRunning = j.status === 'running';
           const isQueued = j.status === 'queued';
+          const isPending = j.status === 'pending';
           const isDone = j.status === 'completed';
           const isCancelled = j.status === 'cancelled';
           const isFailed = j.status === 'failed';
@@ -3488,15 +3541,25 @@
                 ? 'Cancelled'
                 : isRunning
                   ? `${pct}%`
-                  : 'Queued';
-          const statusCls = isDone ? ' is-done' : isFailed ? ' is-failed' : isCancelled ? ' is-cancelled' : '';
+                  : isPending
+                    ? 'Waiting'
+                    : 'Queued';
+          const statusCls = isDone
+            ? ' is-done'
+            : isFailed
+              ? ' is-failed'
+              : isCancelled
+                ? ' is-cancelled'
+                : isPending
+                  ? ' is-pending'
+                  : '';
           const itemCls = isFailed ? ' is-failed' : isCancelled ? ' is-cancelled' : '';
           const barCls = isDone ? ' is-done' : isFailed ? ' is-failed' : isCancelled ? ' is-cancelled' : '';
           const miniLoaderHtml = isRunning
             ? '<picture class="gcut-loader gcut-loader-xs" aria-hidden="true"><source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" /><img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" /></picture>'
             : '';
           const cancelBtnHtml =
-            isRunning || isQueued
+            isRunning || isQueued || isPending
               ? `<button type="button" class="scale2k-queue-cancel-btn interp-queue-cancel-btn" data-job-id="${escapeHtml(j.jobId)}" data-source-id="${escapeHtml(j.sourceId)}" data-engine="${escapeHtml(j.engine)}" title="${isRunning ? 'Cancel current 48 fps job' : 'Remove from 48 fps queue'}" aria-label="Cancel ${name}"><span class="material-symbols-rounded">close</span></button>`
               : '';
           return `<div class="interp-queue-item${itemCls}">
@@ -3599,13 +3662,41 @@
     }
   }
 
+  async function startInterpQueue() {
+    if (!state.project || state.interpQueueStarting || state.interpBatchCancelling) return;
+    const projectId = state.project.id;
+    state.interpQueueStarting = true;
+    if (state.interpQueueOpen) renderInterpQueuePopover();
+    try {
+      const res = await apiJson(
+        `/api/projects/${encodeURIComponent(projectId)}/interpolate/start`,
+        { method: 'POST' }
+      );
+      const startedJobs = Array.isArray(res?.startedJobs) ? res.startedJobs : [];
+      for (const job of startedJobs) {
+        trackAndPollInterpJob(projectId, job, { quiet: false });
+      }
+      const count = typeof res?.startedCount === 'number' ? res.startedCount : startedJobs.length;
+      if (count > 0) {
+        showToast(`Started 48 fps conversion for ${count} video${count === 1 ? '' : 's'}.`, 'info');
+      }
+    } catch (err) {
+      showToast(err.message || 'Failed to start 48 fps queue.', 'error');
+    } finally {
+      state.interpQueueStarting = false;
+      syncProjectFpsUI();
+    }
+  }
+
   async function cancelInterpQueueBatch(scope) {
     if (!state.project || state.interpBatchCancelling) return;
     if (scope !== 'queued' && scope !== 'all') return;
     const projectId = state.project.id;
     const localTargets = Array.from(state.activeInterpolations.values()).filter((j) => {
       if (!j) return false;
-      return scope === 'queued' ? j.status === 'queued' : j.status === 'queued' || j.status === 'running';
+      return scope === 'queued'
+        ? j.status === 'queued' || j.status === 'pending'
+        : j.status === 'pending' || j.status === 'queued' || j.status === 'running';
     });
     if (localTargets.length === 0) return;
 
@@ -3698,27 +3789,38 @@
     }
     if (el.interpStatusBadge && el.interpStatusText) {
       const jobs = Array.from(state.activeInterpolations.values()).filter(
-        (j) => j && (j.status === 'queued' || j.status === 'running')
+        (j) => j && (j.status === 'pending' || j.status === 'queued' || j.status === 'running')
       );
       if (jobs.length === 0) {
         el.interpStatusBadge.classList.add('hidden');
-        el.interpStatusBadge.classList.remove('is-rife');
+        el.interpStatusBadge.classList.remove('is-rife', 'is-pending');
+        if (el.interpStatusLoader) el.interpStatusLoader.classList.remove('hidden');
+        if (el.interpStatusPauseIcon) el.interpStatusPauseIcon.classList.add('hidden');
         if (state.interpQueueOpen) closeInterpQueuePopover();
         state.recentInterpHistory.clear();
         state.interpBatchCompletedCount = 0;
       } else {
-        const running = jobs.find((j) => j.status === 'running') || jobs[0];
+        const running = jobs.find((j) => j.status === 'running') || jobs.find((j) => j.status === 'queued') || jobs[0];
+        const hasActiveRun = jobs.some((j) => j.status === 'running' || j.status === 'queued');
+        const pendingCount = jobs.filter((j) => j.status === 'pending').length;
         const queuedCount = jobs.filter((j) => j.status === 'queued').length;
         const done = state.interpBatchCompletedCount || 0;
         const totalBatch = jobs.length + done;
         const pct = computeBatchAveragePercent(jobs, done);
         el.interpStatusText.textContent = totalBatch > 1 ? `48 fp ${pct}% (${totalBatch})` : `48 fp ${pct}%`;
-        el.interpStatusBadge.classList.toggle('is-rife', running.engine === 'rife');
+        el.interpStatusBadge.classList.toggle('is-rife', hasActiveRun && running.engine === 'rife');
+        el.interpStatusBadge.classList.toggle('is-pending', !hasActiveRun);
+        if (el.interpStatusLoader) el.interpStatusLoader.classList.toggle('hidden', !hasActiveRun);
+        if (el.interpStatusPauseIcon) el.interpStatusPauseIcon.classList.toggle('hidden', hasActiveRun);
         el.interpStatusBadge.classList.remove('hidden');
-        el.interpStatusBadge.title =
-          totalBatch > 1
-            ? `${jobs.length} active in 48 fps queue • ${pct}% avg (${done}/${totalBatch} done)${queuedCount > 0 ? ` • ${queuedCount} queued` : ''} — click to manage queue`
-            : 'Click to manage 48 fps conversion queue';
+        if (!hasActiveRun && pendingCount > 0) {
+          el.interpStatusBadge.title = `${pendingCount} video${pendingCount === 1 ? '' : 's'} waiting in 48 fps queue — click to Start`;
+        } else {
+          el.interpStatusBadge.title =
+            totalBatch > 1
+              ? `${jobs.length} active in 48 fps queue • ${pct}% avg (${done}/${totalBatch} done)${queuedCount > 0 ? ` • ${queuedCount} queued` : ''}${pendingCount > 0 ? ` • ${pendingCount} waiting` : ''} — click to manage queue`
+              : 'Click to manage 48 fps conversion queue';
+        }
         if (state.interpQueueOpen) renderInterpQueuePopover();
       }
     }
@@ -4016,6 +4118,7 @@
     renderSourcesList();
     renderAllTimelineClips();
 
+    if (initialJob.status === 'pending') return;
     if (activeInterpPollers.has(pollKey)) return;
     const pollerPromise = (async () => {
       try {
@@ -4115,7 +4218,7 @@
     activeInterpPollers.set(pollKey, pollerPromise);
   }
 
-  async function ensureSourceInterpolated48(sourceId, engineOverride = null, { quiet = false } = {}) {
+  async function ensureSourceInterpolated48(sourceId, engineOverride = null, { quiet = false, autoStart = true } = {}) {
     if (!state.project || !sourceId) return null;
     const projectId = state.project.id;
     const src = getSourceById(sourceId);
@@ -4133,16 +4236,23 @@
     if (active && (active.status === 'queued' || active.status === 'running')) {
       return null;
     }
+    if (active && active.status === 'pending' && !autoStart) {
+      return null;
+    }
 
     try {
       const data = await apiJson(`/api/projects/${projectId}/sources/${sourceId}/interpolate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ engine: eng }),
+        body: JSON.stringify({ engine: eng, autoStart: Boolean(autoStart) }),
       });
       if (data?.job) {
-        if (!quiet && (data.job.status === 'queued' || data.job.status === 'running')) {
-          showToast(`Interpolating "${src.name}" to 48 fps (${eng === 'rife' ? 'RIFE AI' : 'FFmpeg'})...`, 'info');
+        if (!quiet) {
+          if (data.job.status === 'pending') {
+            showToast(`Added "${src.name}" to 48 fps queue — click Start in the 48 fps queue to convert.`, 'info');
+          } else if (data.job.status === 'queued' || data.job.status === 'running') {
+            showToast(`Interpolating "${src.name}" to 48 fps (${eng === 'rife' ? 'RIFE AI' : 'FFmpeg'})...`, 'info');
+          }
         }
         trackAndPollInterpJob(projectId, data.job, { quiet });
         return data.job;
@@ -4153,6 +4263,67 @@
     return null;
   }
 
+  async function handleNewVideoAddedToTimeline(src, clip) {
+    if (!state.project || !src || !clip || src.missing || src.mediaType !== 'video' || isImageSource(src)) {
+      return;
+    }
+    const ap = getProjectAutoProcessNew();
+    const clipForced = getClipForced48Engine(clip);
+    const w = Math.round(Number(src.width) || 0);
+    const h = Math.round(Number(src.height) || 0);
+    const alreadyScaled2k = Boolean(src.scaled2k && typeof src.scaled2k === 'object');
+    const needsUpscale2k = !alreadyScaled2k && w > 0 && h > 0 && w < 2560 && h < 1440;
+    const target48Eng = ap.interp48 ? ap.interpEngine : (clipForced === 'rife' || clipForced === 'ffmpeg' ? clipForced : getProjectInterpEngine());
+
+    if (ap.upscale2k && needsUpscale2k) {
+      const upscalers = state.systemStatus.upscalers || {};
+      if (upscalers[ap.upscaleEngine]?.available) {
+        if (ap.interp48 && clipForced !== 'keep24' && !isSourceNatively48(src)) {
+          state.pendingAutoInterpAfterScale2k.set(src.id, target48Eng);
+          if (getProjectTargetFps() !== 48 || getProjectInterpEngine() !== target48Eng) {
+            if (clip.forced48Engine !== target48Eng) {
+              clip.forced48Engine = target48Eng;
+              renderTimelineAndInspector();
+              scheduleAutoSave();
+            }
+          } else if (clip.forced48Engine) {
+            delete clip.forced48Engine;
+            renderTimelineAndInspector();
+            scheduleAutoSave();
+          }
+        }
+        await startSourceScale2k(src.id, 'upscale', ap.upscaleEngine);
+        return;
+      }
+      showToast(`Auto 2K upscale engine (${formatScale2kEngineLabel(ap.upscaleEngine)}) is not installed on this PC.`, 'warn');
+    }
+
+    if (ap.interp48 && clipForced !== 'keep24') {
+      if (getProjectTargetFps() !== 48 || getProjectInterpEngine() !== target48Eng) {
+        if (clip.forced48Engine !== target48Eng) {
+          clip.forced48Engine = target48Eng;
+          renderTimelineAndInspector();
+          scheduleAutoSave();
+        }
+      } else if (clip.forced48Engine) {
+        delete clip.forced48Engine;
+        renderTimelineAndInspector();
+        scheduleAutoSave();
+      }
+      await ensureSourceInterpolated48(src.id, target48Eng, { quiet: false, autoStart: true });
+      return;
+    }
+
+    if (clipForced === 'rife' || clipForced === 'ffmpeg') {
+      await ensureSourceInterpolated48(src.id, clipForced, { quiet: false, autoStart: false });
+      return;
+    }
+
+    if (!clipForced && getProjectTargetFps() === 48) {
+      await ensureSourceInterpolated48(src.id, null, { quiet: false, autoStart: false });
+    }
+  }
+
   async function resumeProjectInterpolations() {
     if (!state.project) return;
     const projectId = state.project.id;
@@ -4161,10 +4332,11 @@
     state.recentInterpHistory.clear();
     cancelledInterpJobIds.clear();
     state.interpBatchCancelling = false;
+    state.interpQueueStarting = false;
     try {
       const data = await apiJson(`/api/projects/${projectId}/interpolate`);
       for (const job of data.jobs || []) {
-        if (job && (job.status === 'queued' || job.status === 'running')) {
+        if (job && (job.status === 'pending' || job.status === 'queued' || job.status === 'running')) {
           trackAndPollInterpJob(projectId, job, { quiet: true });
         }
       }
@@ -4212,8 +4384,57 @@
         el.projectSettingsRifeStatus.classList.remove('warn');
         el.projectSettingsRifeText.textContent =
           fps === 48
-            ? 'FFmpeg Native (minterpolate AOBMC w/ scene-cut guard). Clips auto-interpolate on add.'
-            : '24 fps Standard mode — Switch Project Target Frame Rate to 48 fps first to auto-interpolate and convert clips.';
+            ? 'FFmpeg Native (minterpolate AOBMC w/ scene-cut guard). Clips queue on add unless Auto Process New is enabled.'
+            : '24 fps Standard mode — Switch Project Target Frame Rate to 48 fps first to queue and convert clips.';
+      }
+    }
+
+    if (el.projectSettingsAutoUpscaleCb && el.projectSettingsAutoInterp48Cb) {
+      const upOn = Boolean(el.projectSettingsAutoUpscaleCb.checked);
+      const i48On = Boolean(el.projectSettingsAutoInterp48Cb.checked);
+      const upEng = el.projectSettingsAutoUpscaleEngineSelect?.value || 'nvidia_cuda';
+      const i48Eng = el.projectSettingsAutoInterp48EngineSelect?.value === 'rife' ? 'rife' : 'ffmpeg';
+      if (el.projectSettingsAutoUpscaleEngineSelect) {
+        el.projectSettingsAutoUpscaleEngineSelect.disabled = !upOn;
+      }
+      if (el.projectSettingsAutoInterp48EngineSelect) {
+        el.projectSettingsAutoInterp48EngineSelect.disabled = !i48On;
+      }
+      if (el.projectSettingsAutoModePill) {
+        el.projectSettingsAutoModePill.classList.toggle('is-active', upOn || i48On);
+        el.projectSettingsAutoModePill.textContent =
+          upOn && i48On
+            ? '2K → 48p (2 steps)'
+            : upOn
+              ? '2K Only (1 step)'
+              : i48On
+                ? '48p Only (1 step)'
+                : 'Off';
+      }
+      if (el.projectSettingsAutoProcessNote) {
+        const upscalers = state.systemStatus.upscalers || {};
+        const warnings = [];
+        if (upOn && !upscalers[upEng]?.available) {
+          warnings.push(`2K engine "${formatScale2kEngineLabel(upEng)}" is not installed on this PC.`);
+        }
+        if (i48On && i48Eng === 'rife' && !state.systemStatus.rifeFound) {
+          warnings.push('RIFE AI is not installed on this PC — choose FFmpeg or install RIFE in Tools Setup.');
+        }
+        if (warnings.length > 0) {
+          el.projectSettingsAutoProcessNote.classList.add('warn');
+          el.projectSettingsAutoProcessNote.textContent = warnings.join(' ');
+        } else {
+          el.projectSettingsAutoProcessNote.classList.remove('warn');
+          if (upOn && i48On) {
+            el.projectSettingsAutoProcessNote.textContent = `New videos < 2K will upscale via ${formatScale2kEngineLabel(upEng)} first, then interpolate to 48p via ${i48Eng === 'rife' ? 'RIFE AI' : 'FFmpeg'}.`;
+          } else if (upOn) {
+            el.projectSettingsAutoProcessNote.textContent = `New videos < 2K will auto-upscale via ${formatScale2kEngineLabel(upEng)} (1 step).`;
+          } else if (i48On) {
+            el.projectSettingsAutoProcessNote.textContent = `New videos will auto-interpolate to 48p via ${i48Eng === 'rife' ? 'RIFE AI' : 'FFmpeg'} (1 step).`;
+          } else {
+            el.projectSettingsAutoProcessNote.textContent = 'Disabled — new videos added in 48 fps projects wait in the queue until you click Start.';
+          }
+        }
       }
     }
 
@@ -4275,6 +4496,25 @@
     if (el.projectSettingsEngineSelect) {
       el.projectSettingsEngineSelect.value = getProjectInterpEngine();
     }
+    const ap = getProjectAutoProcessNew();
+    if (el.projectSettingsAutoUpscaleEngineSelect) {
+      const upscalers = state.systemStatus.upscalers || {};
+      el.projectSettingsAutoUpscaleEngineSelect.innerHTML = UPSCALE_2K_ENGINES_META.map((meta) => {
+        const avail = Boolean(upscalers[meta.id]?.available);
+        const label = avail ? meta.title : `${meta.title} (not installed)`;
+        return `<option value="${escapeHtml(meta.id)}">${escapeHtml(label)}</option>`;
+      }).join('');
+      el.projectSettingsAutoUpscaleEngineSelect.value = ap.upscaleEngine;
+    }
+    if (el.projectSettingsAutoUpscaleCb) {
+      el.projectSettingsAutoUpscaleCb.checked = Boolean(ap.upscale2k);
+    }
+    if (el.projectSettingsAutoInterp48Cb) {
+      el.projectSettingsAutoInterp48Cb.checked = Boolean(ap.interp48);
+    }
+    if (el.projectSettingsAutoInterp48EngineSelect) {
+      el.projectSettingsAutoInterp48EngineSelect.value = ap.interpEngine;
+    }
     syncProjectSettingsModalUI();
     el.projectSettingsModal.classList.remove('hidden');
   }
@@ -4287,15 +4527,30 @@
     if (!state.project) return;
     const nextFps = el.projectSettingsFpsSelect?.value === '48' ? 48 : 24;
     const nextEngine = el.projectSettingsEngineSelect?.value === 'rife' ? 'rife' : 'ffmpeg';
+    const nextAutoProcess = {
+      upscale2k: Boolean(el.projectSettingsAutoUpscaleCb?.checked),
+      interp48: Boolean(el.projectSettingsAutoInterp48Cb?.checked),
+      upscaleEngine: el.projectSettingsAutoUpscaleEngineSelect?.value || 'nvidia_cuda',
+      interpEngine: el.projectSettingsAutoInterp48EngineSelect?.value === 'rife' ? 'rife' : 'ffmpeg',
+    };
     if (el.projectSettingsSaveBtn) el.projectSettingsSaveBtn.disabled = true;
     try {
       const { project } = await apiJson(`/api/projects/${state.project.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetFps: nextFps, interpolationEngine: nextEngine }),
+        body: JSON.stringify({
+          targetFps: nextFps,
+          interpolationEngine: nextEngine,
+          autoProcessNew: nextAutoProcess,
+        }),
       });
       state.project.targetFps = project.targetFps === 48 ? 48 : 24;
       state.project.interpolationEngine = project.interpolationEngine === 'rife' ? 'rife' : 'ffmpeg';
+      if (project.autoProcessNew && typeof project.autoProcessNew === 'object') {
+        state.project.autoProcessNew = { ...project.autoProcessNew };
+      } else {
+        state.project.autoProcessNew = nextAutoProcess;
+      }
       syncProjectFpsUI();
       renderSourcesList();
       renderAllTimelineClips();
@@ -4444,6 +4699,8 @@
     state.recentInterpHistory.clear();
     cancelledInterpJobIds.clear();
     state.interpBatchCancelling = false;
+    state.interpQueueStarting = false;
+    state.pendingAutoInterpAfterScale2k.clear();
     state.recentScale2kHistory.clear();
     cancelledScale2kJobIds.clear();
     state.scale2kBatchCancelling = false;
@@ -6975,8 +7232,8 @@
     if (trackKey === 'track1' && src.hasAudio) {
       ensureAndLinkA0ForVideoClip(newClip);
     }
-    if (trackKey === 'track1' && src.mediaType === 'video' && getProjectTargetFps() === 48) {
-      ensureSourceInterpolated48(src.id);
+    if (trackKey === 'track1' && src.mediaType === 'video') {
+      handleNewVideoAddedToTimeline(src, newClip);
     }
   }
 
@@ -7227,8 +7484,8 @@
     if (newSrc.hasAudio) {
       ensureAndLinkA0ForVideoClip(newClip);
     }
-    if (newSrc.mediaType === 'video' && getProjectTargetFps() === 48) {
-      ensureSourceInterpolated48(newSrc.id);
+    if (newSrc.mediaType === 'video') {
+      handleNewVideoAddedToTimeline(newSrc, newClip);
     }
   }
 
@@ -7425,11 +7682,8 @@
     if (newSrc.hasAudio) {
       ensureAndLinkA0ForVideoClip(newClip);
     }
-    const newForcedEng = getClipForced48Engine(newClip);
-    if (newForcedEng === 'rife' || newForcedEng === 'ffmpeg') {
-      ensureSourceInterpolated48(newSrc.id, newForcedEng);
-    } else if (!newForcedEng && getProjectTargetFps() === 48) {
-      ensureSourceInterpolated48(newSrc.id);
+    if (newSrc.mediaType === 'video') {
+      handleNewVideoAddedToTimeline(newSrc, newClip);
     }
     return true;
   }
@@ -10601,7 +10855,9 @@
                   ? `Locked to 48 fps (${engText}) — overrides project settings`
                   : `48 fps ready (${engText})`
               : activeJob
-                ? `Interpolating 48 fps in background (${activeJob.engine === 'rife' ? 'RIFE AI' : 'FFmpeg Native'})...`
+                ? (activeJob.status === 'pending'
+                    ? `Waiting in 48 fps queue (${activeJob.engine === 'rife' ? 'RIFE AI' : 'FFmpeg Native'}) — click Start to convert`
+                    : `Interpolating 48 fps in background (${activeJob.engine === 'rife' ? 'RIFE AI' : 'FFmpeg Native'})...`)
                 : cfg48.forced
                   ? `Locked to 48 fps (${engText}) — conversion pending`
                   : 'Not yet interpolated for 48 fps';
@@ -15125,6 +15381,81 @@
     }
   }
 
+  function getSourceInUse48Engines(src) {
+    const out = new Set();
+    if (!state.project || !src || src.mediaType !== 'video' || isSourceNatively48(src)) return out;
+    const t1 = (state.project.tracks?.track1 || []).filter((c) => c && c.sourceId === src.id);
+    if (t1.length === 0) return out;
+    const projFps = getProjectTargetFps();
+    const projEng = getProjectInterpEngine();
+    for (const c of t1) {
+      const forced = getClipForced48Engine(c);
+      if (forced === 'keep24') continue;
+      if (forced === 'rife' || forced === 'ffmpeg') out.add(forced);
+      else if (projFps === 48) out.add(projEng);
+    }
+    return out;
+  }
+
+  function isSourceVersionDeletable(src, ver) {
+    if (!src || !ver || src.mediaType !== 'video') return false;
+    const activeBaseId = src.activeVersionId || 'original';
+    if (ver.fpsMode === 'base') {
+      return ver.baseVersionId !== 'original' && ver.baseVersionId !== activeBaseId;
+    }
+    if (ver.fpsMode === '48') {
+      if (ver.baseVersionId !== activeBaseId) return true;
+      return !getSourceInUse48Engines(src).has(ver.engine);
+    }
+    return false;
+  }
+
+  async function deleteSourceVersions(sourceId, { ver = null, allInactive = false } = {}) {
+    if (!state.project || !sourceId) return;
+    const projectId = state.project.id;
+    const src = getSourceById(sourceId);
+    if (!src || src.mediaType !== 'video') return;
+    const msg = allInactive
+      ? `Delete all inactive generated versions for "${src.name}" (unused 2K files and inactive 48p caches)?\n\nThe Original 24p source and any version currently in use will NOT be deleted.`
+      : `Delete inactive version "${ver?.baseLabel || ''} • ${ver?.fpsLabel || ''}" for "${src.name}"?\n\nThe Original 24p source and active versions will NOT be deleted.`;
+    if (!window.confirm(msg)) return;
+    try {
+      await flushProjectSaveNow();
+      try { releaseProjectMediaHandles(sourceId); } catch {}
+      const body = allInactive
+        ? { allInactive: true }
+        : {
+            baseVersionId: ver.baseVersionId,
+            fpsMode: ver.fpsMode || 'base',
+            engine: ver.engine || null,
+          };
+      const res = await apiJson(
+        `/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/delete-version`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      );
+      if (res?.project && state.project && state.project.id === projectId) {
+        state.project = normalizeProjectModel(res.project);
+      }
+      renderSourcesList();
+      renderTimelineAndInspector();
+      syncProjectFpsUI();
+      const count = Number(res?.deletedCount) || 0;
+      const mb = ((Number(res?.freedBytes) || 0) / (1024 * 1024)).toFixed(1);
+      showToast(
+        count > 0
+          ? `Deleted ${count} inactive version${count === 1 ? '' : 's'} (freed ${mb} MB).`
+          : 'No inactive versions were eligible to delete.',
+        count > 0 ? 'success' : 'info'
+      );
+    } catch (err) {
+      showToast(`Could not delete version: ${err.message}`, 'error');
+    }
+  }
+
   function renderVideoVersionsMenu(sectionEl, listEl, dividerEl, src, { clip = null, clipIds = null, closeMenu = null } = {}) {
     if (!sectionEl || !listEl || !dividerEl) return;
     const versions = getDisplayAvailableVersions(src);
@@ -15134,10 +15465,44 @@
       listEl.innerHTML = '';
       return;
     }
+    const headerEl = sectionEl.querySelector('.video-versions-ctx-label');
+    if (headerEl) {
+      let leftWrap = headerEl.querySelector('.video-versions-ctx-label-left');
+      if (!leftWrap) {
+        leftWrap = document.createElement('span');
+        leftWrap.className = 'video-versions-ctx-label-left';
+        while (headerEl.firstChild) leftWrap.appendChild(headerEl.firstChild);
+        headerEl.appendChild(leftWrap);
+      }
+      let clearBtn = headerEl.querySelector('.video-versions-clear-btn');
+      const deletableCount = versions.filter((v) => isSourceVersionDeletable(src, v)).length;
+      if (deletableCount > 0) {
+        if (!clearBtn) {
+          clearBtn = document.createElement('button');
+          clearBtn.type = 'button';
+          clearBtn.className = 'video-versions-clear-btn';
+          headerEl.appendChild(clearBtn);
+        }
+        clearBtn.innerHTML = `<span class="material-symbols-rounded">delete_sweep</span><span>Delete Inactive (${deletableCount})</span>`;
+        clearBtn.title = 'Delete all inactive 2K/48p versions (keeps Original 24p and in-use version)';
+        clearBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          if (typeof closeMenu === 'function') closeMenu();
+          deleteSourceVersions(src.id, { allInactive: true });
+        };
+      } else if (clearBtn) {
+        clearBtn.remove();
+      }
+    }
+
     const activeKey = getActiveVersionKeyForContext(src, clip);
     listEl.innerHTML = '';
     for (const ver of versions) {
       const isActive = ver.versionKey === activeKey;
+      const canDelete = !isActive && isSourceVersionDeletable(src, ver);
+      const row = document.createElement('div');
+      row.className = 'video-version-row';
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `video-version-btn${isActive ? ' is-active' : ''}`;
@@ -15162,7 +15527,24 @@
           selectSourceVersion(src.id, ver, { clipIds });
         }
       };
-      listEl.appendChild(btn);
+      row.appendChild(btn);
+
+      if (canDelete) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'video-version-delete-btn';
+        delBtn.title = `Delete inactive version (${ver.baseLabel} • ${ver.fpsLabel})`;
+        delBtn.setAttribute('aria-label', `Delete ${ver.baseLabel} ${ver.fpsLabel}`);
+        delBtn.innerHTML = '<span class="material-symbols-rounded">delete_outline</span>';
+        delBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          if (typeof closeMenu === 'function') closeMenu();
+          deleteSourceVersions(src.id, { ver });
+        };
+        row.appendChild(delBtn);
+      }
+
+      listEl.appendChild(row);
     }
     sectionEl.classList.remove('hidden');
     dividerEl.classList.remove('hidden');
@@ -15690,17 +16072,24 @@
               'success'
             );
             const updatedSrc = getSourceById(sourceId);
+            const chainedAutoEng = state.pendingAutoInterpAfterScale2k.get(sourceId);
+            state.pendingAutoInterpAfterScale2k.delete(sourceId);
             if (updatedSrc && !isSourceNatively48(updatedSrc)) {
-              const t1Using = (state.project?.tracks?.track1 || []).filter((c) => c && c.sourceId === sourceId);
-              const neededEngines = new Set();
-              for (const c of t1Using) {
-                const cfg = getClipEffective48Config(c);
-                if (cfg.enabled && !cfg.keep24 && (cfg.engine === 'rife' || cfg.engine === 'ffmpeg')) {
-                  neededEngines.add(cfg.engine);
+              if (chainedAutoEng) {
+                ensureSourceInterpolated48(sourceId, chainedAutoEng, { quiet: false, autoStart: true });
+              } else {
+                const t1Using = (state.project?.tracks?.track1 || []).filter((c) => c && c.sourceId === sourceId);
+                const neededEngines = new Set();
+                for (const c of t1Using) {
+                  const cfg = getClipEffective48Config(c);
+                  if (cfg.enabled && !cfg.keep24 && (cfg.engine === 'rife' || cfg.engine === 'ffmpeg')) {
+                    neededEngines.add(cfg.engine);
+                  }
                 }
-              }
-              for (const eng of neededEngines) {
-                ensureSourceInterpolated48(sourceId, eng, { quiet: true });
+                const autoStart48 = getProjectAutoProcessNew().interp48;
+                for (const eng of neededEngines) {
+                  ensureSourceInterpolated48(sourceId, eng, { quiet: true, autoStart: autoStart48 });
+                }
               }
             }
             const revClips = (state.project?.tracks?.track1 || []).filter((c) => c && c.sourceId === sourceId && c.reversed);
@@ -15708,6 +16097,7 @@
             break;
           }
           if (j.status === 'failed' || j.status === 'cancelled') {
+            state.pendingAutoInterpAfterScale2k.delete(sourceId);
             const cancelledViaUi = cancelledScale2kJobIds.has(jobId);
             cancelledScale2kJobIds.delete(jobId);
             recordScale2kHistory(j);
@@ -15726,6 +16116,7 @@
           }
         }
       } catch (err) {
+        state.pendingAutoInterpAfterScale2k.delete(sourceId);
         state.activeScale2kJobs.delete(sourceId);
         syncScale2kStatusBadgeUI();
         renderSourcesList();
@@ -22622,6 +23013,9 @@
         cancelSingleInterpJob(btn.dataset.jobId, btn.dataset.sourceId, btn.dataset.engine);
       });
     }
+    if (el.interpStartQueueBtn) {
+      el.interpStartQueueBtn.onclick = () => startInterpQueue();
+    }
     if (el.interpCleanQueueBtn) {
       el.interpCleanQueueBtn.onclick = () => cancelInterpQueueBatch('queued');
     }
@@ -22663,6 +23057,18 @@
     }
     if (el.projectSettingsEngineSelect) {
       el.projectSettingsEngineSelect.onchange = syncProjectSettingsModalUI;
+    }
+    if (el.projectSettingsAutoUpscaleCb) {
+      el.projectSettingsAutoUpscaleCb.onchange = syncProjectSettingsModalUI;
+    }
+    if (el.projectSettingsAutoUpscaleEngineSelect) {
+      el.projectSettingsAutoUpscaleEngineSelect.onchange = syncProjectSettingsModalUI;
+    }
+    if (el.projectSettingsAutoInterp48Cb) {
+      el.projectSettingsAutoInterp48Cb.onchange = syncProjectSettingsModalUI;
+    }
+    if (el.projectSettingsAutoInterp48EngineSelect) {
+      el.projectSettingsAutoInterp48EngineSelect.onchange = syncProjectSettingsModalUI;
     }
     if (el.projectSettingsModal) {
       el.projectSettingsModal.addEventListener('mousedown', (e) => {

@@ -3650,6 +3650,58 @@ def normalize_interpolation_engine(val):
     return 'rife' if str(val or '').strip().lower() == 'rife' else 'ffmpeg'
 
 
+ALLOWED_AUTO_UPSCALE_ENGINES = (
+    'nvidia_cuda', 'pytorch_cuda', 'realesrgan', 'realcugan', 'waifu2x', 'mpv_shaders',
+)
+
+
+def normalize_auto_process_new(raw, default_interp_engine='ffmpeg'):
+    def_i = normalize_interpolation_engine(default_interp_engine)
+    if not isinstance(raw, dict):
+        return {
+            'upscale2k': False,
+            'interp48': False,
+            'upscaleEngine': 'nvidia_cuda',
+            'interpEngine': def_i,
+        }
+    u_eng = str(raw.get('upscaleEngine') or 'nvidia_cuda').strip().lower()
+    if u_eng not in ALLOWED_AUTO_UPSCALE_ENGINES:
+        u_eng = 'nvidia_cuda'
+    i_eng = normalize_interpolation_engine(raw.get('interpEngine') if 'interpEngine' in raw else def_i)
+    return {
+        'upscale2k': bool(raw.get('upscale2k')),
+        'interp48': bool(raw.get('interp48')),
+        'upscaleEngine': u_eng,
+        'interpEngine': i_eng,
+    }
+
+
+def _get_source_in_use_48_engines(project, source):
+    if not isinstance(project, dict) or not isinstance(source, dict):
+        return set()
+    if is_source_natively_48fps(source):
+        return set()
+    source_id = source.get('id')
+    if not source_id:
+        return set()
+    t1 = (project.get('tracks') or {}).get('track1') or []
+    t1_clips = [c for c in t1 if isinstance(c, dict) and c.get('sourceId') == source_id]
+    if not t1_clips:
+        return set()
+    proj_fps = normalize_target_fps(project.get('targetFps'))
+    proj_eng = normalize_interpolation_engine(project.get('interpolationEngine'))
+    in_use = set()
+    for c in t1_clips:
+        forced = normalize_forced_48_engine(c.get('forced48Engine'))
+        if forced == 'keep24':
+            continue
+        if forced in ('rife', 'ffmpeg'):
+            in_use.add(forced)
+        elif proj_fps == 48:
+            in_use.add(proj_eng)
+    return in_use
+
+
 RESERVED_PROJECT_TAGS = {'all', 'no tag'}
 MAX_PROJECT_TAG_LEN = 32
 MAX_TAGS_PER_PROJECT = 20
@@ -4919,6 +4971,9 @@ def normalize_project_data(project):
     project['isMergeTarget'] = False if project['mergedInto'] else bool(project.get('isMergeTarget'))
     project['targetFps'] = normalize_target_fps(project.get('targetFps'))
     project['interpolationEngine'] = normalize_interpolation_engine(project.get('interpolationEngine'))
+    project['autoProcessNew'] = normalize_auto_process_new(
+        project.get('autoProcessNew'), default_interp_engine=project.get('interpolationEngine')
+    )
     project['tags'] = normalize_project_tags(project.get('tags'))
 
     raw_trans = project.get('transitions')
@@ -11304,7 +11359,7 @@ def _ensure_interp_worker_started():
         interp_worker_started = True
 
 
-def _enqueue_source_interpolation(paths_obj, source, engine):
+def _enqueue_source_interpolation(paths_obj, source, engine, auto_start=True):
     proj_id = paths_obj['id']
     source_id = source.get('id')
     source_name = source.get('name') or ''
@@ -11362,15 +11417,20 @@ def _enqueue_source_interpolation(paths_obj, source, engine):
             return copy.deepcopy(job), False
 
     with interp_jobs_lock:
-        _ensure_interp_worker_started()
         for existing in interp_jobs.values():
             if (
                 existing.get('projectId') == proj_id
                 and existing.get('sourceId') == source_id
                 and existing.get('variantId', 'original') == variant_id
                 and existing.get('engine') == eng
-                and existing.get('status') in ('queued', 'running')
+                and existing.get('status') in ('pending', 'queued', 'running')
             ):
+                if existing.get('status') == 'pending' and auto_start:
+                    existing['status'] = 'queued'
+                    existing['error'] = None
+                    interp_job_runtime.setdefault(existing['id'], {'cancelEvent': threading.Event(), 'proc': None})
+                    _ensure_interp_worker_started()
+                    interp_queue.put(existing['id'])
                 return copy.deepcopy(existing), True
 
         job_id = generate_id('interp', 6)
@@ -11382,7 +11442,7 @@ def _enqueue_source_interpolation(paths_obj, source, engine):
             'variantId': variant_id,
             'engine': eng,
             'targetFps': 48,
-            'status': 'queued',
+            'status': 'queued' if auto_start else 'pending',
             'percent': 0,
             'reused': False,
             'skippedNative': False,
@@ -11394,7 +11454,9 @@ def _enqueue_source_interpolation(paths_obj, source, engine):
         }
         interp_jobs[job_id] = job
         interp_job_runtime[job_id] = {'cancelEvent': threading.Event(), 'proc': None}
-        interp_queue.put(job_id)
+        if auto_start:
+            _ensure_interp_worker_started()
+            interp_queue.put(job_id)
         return copy.deepcopy(job), True
 
 
@@ -12998,11 +13060,13 @@ RE_PROJECT_INTERPOLATE_LIST = re.compile(r'^/api/projects/([^/]+)/interpolate$')
 RE_PROJECT_INTERPOLATE_JOB = re.compile(r'^/api/projects/([^/]+)/interpolate/([^/]+)$')
 RE_PROJECT_INTERPOLATE_CANCEL_BATCH = re.compile(r'^/api/projects/([^/]+)/interpolate/cancel$')
 RE_PROJECT_INTERPOLATE_CANCEL = re.compile(r'^/api/projects/([^/]+)/interpolate/([^/]+)/cancel$')
+RE_PROJECT_INTERPOLATE_START = re.compile(r'^/api/projects/([^/]+)/interpolate/start$')
 RE_PROJECT_REVERSE = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/reverse$')
 RE_PROJECT_REVERSE_LIST = re.compile(r'^/api/projects/([^/]+)/reverse$')
 RE_PROJECT_REVERSE_JOB = re.compile(r'^/api/projects/([^/]+)/reverse/([^/]+)$')
 RE_PROJECT_SCALE2K = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/scale-2k$')
 RE_PROJECT_SELECT_VERSION = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/select-version$')
+RE_PROJECT_DELETE_VERSION = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/delete-version$')
 RE_PROJECT_SCALE2K_LIST = re.compile(r'^/api/projects/([^/]+)/scale-2k$')
 RE_PROJECT_SCALE2K_JOB = re.compile(r'^/api/projects/([^/]+)/scale-2k/([^/]+)$')
 RE_PROJECT_SCALE2K_CANCEL_BATCH = re.compile(r'^/api/projects/([^/]+)/scale-2k/cancel$')
@@ -13932,12 +13996,23 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 urllib.parse.unquote(m.group(2)),
             )
 
+        m = RE_PROJECT_DELETE_VERSION.match(req_path)
+        if m:
+            return self._handle_delete_source_version(
+                urllib.parse.unquote(m.group(1)),
+                urllib.parse.unquote(m.group(2)),
+            )
+
         m = RE_PROJECT_SCALE2K.match(req_path)
         if m:
             return self._handle_scale2k_source(
                 urllib.parse.unquote(m.group(1)),
                 urllib.parse.unquote(m.group(2)),
             )
+
+        m = RE_PROJECT_INTERPOLATE_START.match(req_path)
+        if m:
+            return self._handle_start_interp_queue(urllib.parse.unquote(m.group(1)))
 
         m = RE_PROJECT_INTERPOLATE_CANCEL_BATCH.match(req_path)
         if m:
@@ -14995,6 +15070,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     merged['targetFps'] = normalize_target_fps(payload.get('targetFps'))
                 if 'interpolationEngine' in payload:
                     merged['interpolationEngine'] = normalize_interpolation_engine(payload.get('interpolationEngine'))
+                if 'autoProcessNew' in payload and isinstance(payload.get('autoProcessNew'), dict):
+                    merged['autoProcessNew'] = normalize_auto_process_new(
+                        payload.get('autoProcessNew'), default_interp_engine=merged.get('interpolationEngine')
+                    )
                 existing_sources_by_id = {
                     s.get('id'): s
                     for s in (existing.get('sources') or [])
@@ -15130,8 +15209,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             has_merged = 'mergedInto' in body
             has_fps = 'targetFps' in body
             has_engine = 'interpolationEngine' in body
+            has_auto_proc = 'autoProcessNew' in body
             has_tags = 'tags' in body
-            if not has_name and not has_target and not has_merged and not has_fps and not has_engine and not has_tags:
+            if not has_name and not has_target and not has_merged and not has_fps and not has_engine and not has_auto_proc and not has_tags:
                 return self.send_json(400, {'error': 'No valid fields provided to update'})
 
             new_name = None
@@ -15147,6 +15227,16 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 return self.send_json(400, {'error': 'targetFps must be 24 or 48'})
             if has_engine and str(body.get('interpolationEngine') or '').strip().lower() not in ALLOWED_INTERP_ENGINES:
                 return self.send_json(400, {'error': 'interpolationEngine must be ffmpeg or rife'})
+            if has_auto_proc:
+                raw_ap = body.get('autoProcessNew')
+                if not isinstance(raw_ap, dict):
+                    return self.send_json(400, {'error': 'autoProcessNew must be an object'})
+                raw_u = raw_ap.get('upscaleEngine')
+                if raw_u is not None and str(raw_u).strip() != '' and str(raw_u).strip().lower() not in ALLOWED_AUTO_UPSCALE_ENGINES:
+                    return self.send_json(400, {'error': 'Invalid autoProcessNew.upscaleEngine'})
+                raw_i = raw_ap.get('interpEngine')
+                if raw_i is not None and str(raw_i).strip() != '' and str(raw_i).strip().lower() not in ALLOWED_INTERP_ENGINES:
+                    return self.send_json(400, {'error': 'autoProcessNew.interpEngine must be ffmpeg or rife'})
             if has_tags and not isinstance(body.get('tags'), list):
                 return self.send_json(400, {'error': 'tags must be an array of strings'})
 
@@ -15171,6 +15261,11 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     project['updatedAt'] = iso_now()
                 if has_engine:
                     project['interpolationEngine'] = normalize_interpolation_engine(body.get('interpolationEngine'))
+                    project['updatedAt'] = iso_now()
+                if has_auto_proc:
+                    project['autoProcessNew'] = normalize_auto_process_new(
+                        body.get('autoProcessNew'), default_interp_engine=project.get('interpolationEngine')
+                    )
                     project['updatedAt'] = iso_now()
                 normalize_project_data(project)
                 verify_project_sources(project, paths_obj)
@@ -17858,7 +17953,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                         'error': _format_rife_missing_error(for_morph=False)
                     })
 
-            job, queued = _enqueue_source_interpolation(paths_obj, source, eng)
+            auto_start = False if body.get('autoStart') is False else True
+            job, queued = _enqueue_source_interpolation(paths_obj, source, eng, auto_start=auto_start)
             return self.send_json(202 if queued else 200, {'job': job})
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)})
@@ -17973,6 +18069,194 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 verify_project_sources(project, paths_obj)
                 write_project_json_atomic(paths_obj, project)
                 return self.send_json(200, {'ok': True, 'project': project, 'source': source})
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)})
+
+    def _handle_delete_source_version(self, proj_id, source_id):
+        paths_obj = get_project_paths(proj_id)
+        if not paths_obj:
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Invalid project id'})
+        try:
+            body = self.read_json_body()
+            if not isinstance(body, dict):
+                body = {}
+        except Exception:
+            body = {}
+        all_inactive = bool(body.get('allInactive'))
+        req_base_id = sanitize_variant_id(body.get('baseVersionId') or '')
+        req_fps_mode = '48' if str(body.get('fpsMode') or 'base').strip().lower() == '48' else 'base'
+        req_eng = str(body.get('engine') or '').strip().lower() if req_fps_mode == '48' else None
+
+        try:
+            with project_write_lock:
+                project = read_project_json(paths_obj)
+                if not project:
+                    return self.send_json(404, {'error': 'Project not found'})
+                normalize_project_data(project)
+                sources_list = project.get('sources') if isinstance(project.get('sources'), list) else []
+                source = next((s for s in sources_list if isinstance(s, dict) and s.get('id') == source_id), None)
+                if not source:
+                    return self.send_json(404, {'error': 'Source not found in project'})
+                if source.get('mediaType') != 'video':
+                    return self.send_json(400, {'error': 'Only video sources have deletable versions'})
+
+                normalize_source_versions(source, paths_obj, proj_id)
+                normalize_source_interpolated48(source, paths_obj, proj_id)
+                bvs = source.get('baseVersions') if isinstance(source.get('baseVersions'), list) else []
+                active_base_id = get_source_active_version_id(source)
+                in_use_48_engines = _get_source_in_use_48_engines(project, source)
+
+                with interp_jobs_lock:
+                    busy_interp_pairs = {
+                        (sanitize_variant_id(j.get('variantId') or 'original'), normalize_interpolation_engine(j.get('engine')))
+                        for j in interp_jobs.values()
+                        if j.get('projectId') == proj_id
+                        and j.get('sourceId') == source_id
+                        and j.get('status') in ('queued', 'running')
+                    }
+                with scale2k_jobs_lock:
+                    scale2k_busy = any(
+                        j.get('projectId') == proj_id
+                        and j.get('sourceId') == source_id
+                        and j.get('status') in ('queued', 'running')
+                        for j in scale2k_jobs.values()
+                    )
+
+                def is_version_in_use(bvid, fmode, eng):
+                    if fmode == 'base':
+                        return bvid == 'original' or bvid == active_base_id
+                    return bvid == active_base_id and eng in in_use_48_engines
+
+                def is_version_busy(bvid, fmode, eng):
+                    if fmode == '48':
+                        return (bvid, eng) in busy_interp_pairs
+                    return scale2k_busy or any(bv_id == bvid for bv_id, _ in busy_interp_pairs)
+
+                del_base_ids = set()
+                del_48_targets = []
+                if not all_inactive:
+                    if req_fps_mode == 'base' and req_base_id == 'original':
+                        return self.send_json(400, {'error': 'Original source version cannot be deleted'})
+                    if req_fps_mode == '48' and req_eng not in ALLOWED_INTERP_ENGINES:
+                        return self.send_json(400, {'error': 'engine must be rife or ffmpeg'})
+                    if is_version_in_use(req_base_id, req_fps_mode, req_eng):
+                        return self.send_json(409, {'error': 'Cannot delete a video version that is currently active / in use'})
+                    if is_version_busy(req_base_id, req_fps_mode, req_eng):
+                        return self.send_json(409, {'error': 'Cannot delete a video version while conversion is running'})
+                    if req_fps_mode == 'base':
+                        bv_match = next((b for b in bvs if b.get('id') == req_base_id), None)
+                        if not bv_match:
+                            return self.send_json(404, {'error': 'Requested video version not found'})
+                        del_base_ids.add(req_base_id)
+                    else:
+                        c48_path = get_source_48_cache_path(paths_obj, source_id, req_eng, req_base_id)
+                        if not os.path.isfile(c48_path):
+                            return self.send_json(404, {'error': 'Requested 48 fps version cache not found'})
+                        del_48_targets.append((req_base_id, req_eng))
+                else:
+                    for bv in bvs:
+                        bvid = bv.get('id')
+                        if bvid != 'original' and bvid != active_base_id and not is_version_busy(bvid, 'base', None):
+                            del_base_ids.add(bvid)
+                    for bv in bvs:
+                        bvid = bv.get('id')
+                        if bvid in del_base_ids:
+                            continue
+                        for eng in ('rife', 'ffmpeg'):
+                            if is_version_in_use(bvid, '48', eng) or is_version_busy(bvid, '48', eng):
+                                continue
+                            c48_path = get_source_48_cache_path(paths_obj, source_id, eng, bvid)
+                            if os.path.isfile(c48_path):
+                                del_48_targets.append((bvid, eng))
+
+                sources_real = os.path.realpath(paths_obj['sourcesDir'])
+                cache_real = os.path.realpath(paths_obj['cacheDir'])
+                protected_paths = set()
+                for s_other in sources_list:
+                    if not isinstance(s_other, dict):
+                        continue
+                    if s_other.get('id') != source_id:
+                        if s_other.get('path'):
+                            protected_paths.add(os.path.realpath(str(s_other['path'])))
+                        for ob in (s_other.get('baseVersions') or []):
+                            if isinstance(ob, dict) and ob.get('path'):
+                                protected_paths.add(os.path.realpath(str(ob['path'])))
+                for bv in bvs:
+                    if bv.get('id') not in del_base_ids and bv.get('path'):
+                        protected_paths.add(os.path.realpath(str(bv['path'])))
+
+                freed_bytes = 0
+                deleted_keys = []
+
+                def _try_unlink_cache(fpath):
+                    nonlocal freed_bytes
+                    if not fpath:
+                        return
+                    rp = os.path.realpath(fpath)
+                    if not rp.startswith(cache_real + os.sep) or not os.path.isfile(rp):
+                        return
+                    try:
+                        sz = int(os.path.getsize(rp))
+                    except OSError:
+                        sz = 0
+                    safe_unlink(rp)
+                    freed_bytes += sz
+
+                for bvid, eng in del_48_targets:
+                    _try_unlink_cache(get_source_48_cache_path(paths_obj, source_id, eng, bvid))
+                    _try_unlink_cache(get_source_rev_cache_path(paths_obj, source_id, '48', eng, bvid))
+                    deleted_keys.append('{}:48:{}'.format(bvid, eng))
+
+                if del_base_ids:
+                    kept_bvs = []
+                    for bv in bvs:
+                        bvid = bv.get('id')
+                        if bvid not in del_base_ids:
+                            kept_bvs.append(bv)
+                            continue
+                        for eng in ('rife', 'ffmpeg'):
+                            _try_unlink_cache(get_source_48_cache_path(paths_obj, source_id, eng, bvid))
+                            _try_unlink_cache(get_source_rev_cache_path(paths_obj, source_id, '48', eng, bvid))
+                        _try_unlink_cache(get_source_rev_cache_path(paths_obj, source_id, 'orig', None, bvid))
+                        raw_p = str(bv.get('path') or '')
+                        if raw_p:
+                            target_real = os.path.realpath(raw_p)
+                            in_proj_dir = (
+                                target_real.startswith(sources_real + os.sep)
+                                or target_real.startswith(cache_real + os.sep)
+                            )
+                            if in_proj_dir and target_real not in protected_paths and os.path.isfile(target_real):
+                                try:
+                                    sz = int(os.path.getsize(target_real))
+                                except OSError:
+                                    sz = 0
+                                safe_unlink(target_real)
+                                freed_bytes += sz
+                        deleted_keys.append('{}:base'.format(bvid))
+                    source['baseVersions'] = kept_bvs
+
+                source['interpolated48'] = None
+                source['interpolated48Engines'] = {}
+                source['reversedCache'] = {}
+                normalize_source_versions(source, paths_obj, proj_id)
+                normalize_source_interpolated48(source, paths_obj, proj_id)
+                normalize_source_reversed_cache(source, paths_obj, proj_id)
+                project['updatedAt'] = iso_now()
+                verify_project_sources(project, paths_obj)
+                write_project_json_atomic(paths_obj, project)
+                return self.send_json(200, {
+                    'ok': True,
+                    'deletedCount': len(deleted_keys),
+                    'deletedKeys': deleted_keys,
+                    'freedBytes': freed_bytes,
+                    'source': copy.deepcopy(source),
+                    'project': project,
+                })
+        except OSError as exc:
+            if _is_win_lock_error(exc):
+                return self.send_json(423, {'error': 'Video file is currently locked by preview or another process. Pause preview and try again.'})
+            return self.send_json(500, {'error': str(exc)})
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)})
 
@@ -18116,6 +18400,49 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)})
 
+    def _handle_start_interp_queue(self, proj_id):
+        self._drain_request_body()
+        if not ffmpeg_path:
+            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
+        paths_obj = get_project_paths(proj_id)
+        if not paths_obj:
+            return self.send_json(400, {'error': 'Invalid project id'})
+
+        with interp_jobs_lock:
+            pending_snapshot = [
+                copy.deepcopy(j) for j in interp_jobs.values()
+                if j.get('projectId') == proj_id and j.get('status') == 'pending'
+            ]
+        needs_rife = any(j.get('engine') == 'rife' for j in pending_snapshot)
+        if needs_rife and not (rife_path and rife_model_dir):
+            refresh_tool_binaries(reprobe_hw=False)
+        if needs_rife and not (rife_path and rife_model_dir):
+            return self.send_json(400, {'error': _format_rife_missing_error(for_morph=False)})
+
+        started_ids = []
+        started_jobs = []
+        with interp_jobs_lock:
+            pending_items = [
+                (jid, job) for jid, job in interp_jobs.items()
+                if job.get('projectId') == proj_id and job.get('status') == 'pending'
+            ]
+            pending_items.sort(key=lambda kv: str(kv[1].get('createdAt') or ''))
+            if pending_items:
+                _ensure_interp_worker_started()
+            for jid, job in pending_items:
+                job['status'] = 'queued'
+                job['error'] = None
+                interp_job_runtime.setdefault(jid, {'cancelEvent': threading.Event(), 'proc': None})
+                interp_queue.put(jid)
+                started_ids.append(jid)
+                started_jobs.append(copy.deepcopy(job))
+        return self.send_json(200, {
+            'ok': True,
+            'startedIds': started_ids,
+            'startedCount': len(started_ids),
+            'startedJobs': started_jobs,
+        })
+
     def _handle_cancel_interp(self, proj_id, job_id):
         self._drain_request_body()
         proc_to_stop = None
@@ -18123,12 +18450,15 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             job = interp_jobs.get(job_id)
             if not job or job.get('projectId') != proj_id:
                 return self.send_json(404, {'error': '48 fps interpolation job not found'})
-            if job.get('status') not in ('queued', 'running'):
+            prev_status = job.get('status')
+            if prev_status not in ('pending', 'queued', 'running'):
                 return self.send_json(200, {'ok': True, 'job': copy.deepcopy(job)})
             rt = interp_job_runtime.get(job_id)
             if rt is not None:
                 rt['cancelEvent'].set()
                 proc_to_stop = rt.get('proc')
+            if prev_status == 'pending':
+                interp_job_runtime.pop(job_id, None)
             job['status'] = 'cancelled'
             job['completedAt'] = iso_now()
             job['error'] = None
@@ -18151,14 +18481,15 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         scope = str(body.get('scope') or 'all').strip().lower()
         if scope not in ('queued', 'all'):
             return self.send_json(400, {'error': 'scope must be "queued" or "all"'})
-        target_statuses = ('queued',) if scope == 'queued' else ('queued', 'running')
+        target_statuses = ('queued', 'pending') if scope == 'queued' else ('pending', 'queued', 'running')
         procs_to_stop = []
         cancelled_ids = []
         cancelled_jobs = []
         now_ts = iso_now()
         with interp_jobs_lock:
             for jid, job in interp_jobs.items():
-                if job.get('projectId') != proj_id or job.get('status') not in target_statuses:
+                prev_status = job.get('status')
+                if job.get('projectId') != proj_id or prev_status not in target_statuses:
                     continue
                 rt = interp_job_runtime.get(jid)
                 if rt is not None:
@@ -18166,6 +18497,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     proc = rt.get('proc')
                     if proc is not None:
                         procs_to_stop.append(proc)
+                if prev_status == 'pending':
+                    interp_job_runtime.pop(jid, None)
                 job['status'] = 'cancelled'
                 job['completedAt'] = now_ts
                 job['error'] = None
@@ -18173,7 +18506,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 cancelled_jobs.append(copy.deepcopy(job))
             remaining_active = sum(
                 1 for job in interp_jobs.values()
-                if job.get('projectId') == proj_id and job.get('status') in ('queued', 'running')
+                if job.get('projectId') == proj_id and job.get('status') in ('pending', 'queued', 'running')
             )
         for proc in procs_to_stop:
             _terminate_process_gracefully(proc)

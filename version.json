@@ -1,11 +1,22 @@
 {
-  "version": "1.22.1",
+  "version": "1.23.0",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.23.0",
+      "type": "minor",
+      "date": "2026-12-27",
+      "title": "Delete Inactive Video Versions, Staged 48p Queue Start & Auto Process New",
+      "changes": [
+        "Added per-version delete buttons and one-click 'Delete Inactive (N)' in both Sources and Timeline right-click 'Versions in Project' menus to remove unused 2K upscaled/downscaled files and inactive 48p RIFE/FFmpeg caches while strictly protecting Original 24p and any in-use version (POST /api/projects/:id/sources/:sourceId/delete-version)",
+        "Changed 48 fps projects so newly added videos stage as 'Waiting' in the 48 fps Conversion Queue instead of starting automatically, with a new green 'Start' button in the queue pop-up (POST /api/projects/:id/interpolate/start)",
+        "Added 'Auto Process New' to Project Settings with checkboxes and default engine selectors for 2K Upscale and 48p Interpolation (3 active modes: 2K only, 48p only, or Both: 2K upscale first, then 48p interpolation)"
+      ]
+    },
     {
       "version": "1.22.1",
       "type": "tiny",
