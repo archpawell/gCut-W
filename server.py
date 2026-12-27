@@ -204,7 +204,7 @@ ALLOWED_TARGET_FPS = {24, 48}
 ALLOWED_INTERP_ENGINES = {'ffmpeg', 'rife'}
 ALLOWED_FORCED_48_MODES = {'ffmpeg', 'rife', 'keep24'}
 DEFAULT_RIFE_CHUNK_FRAMES = 72
-EXPORT_CHUNK_CACHE_SCHEMA = 1
+EXPORT_CHUNK_CACHE_SCHEMA = 2
 DEFAULT_EXPORT_CHUNK_SECONDS = 300.0
 DEFAULT_EXPORT_CHUNK_MAX_CLIPS = 30
 ZIP_STORED_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.m4a', '.mp3', '.jpg', '.jpeg', '.png', '.webp'}
@@ -9329,13 +9329,13 @@ def _build_segment_ffmpeg_spec(
                     loop_cnt = max(0, n_out - 1)
                     if loop_cnt > 0:
                         filter_lines.append(
-                            "{tin}format=rgba,loop=loop={lc}:size=1:start=0,setpts=N/({fps}*TB)+{t0:.6f}/TB[{tr}]".format(
+                            "{tin}format=rgba,loop=loop={lc}:size=1:start=0,settb=1/4800,setpts=N/({fps}*TB)+{t0:.6f}/TB[{tr}]".format(
                                 tin=t_in_pad, lc=loop_cnt, fps=out_fps, t0=t0, tr=tp_ready
                             )
                         )
                     else:
                         filter_lines.append(
-                            "{tin}format=rgba,setpts=PTS-STARTPTS+{t0:.6f}/TB[{tr}]".format(
+                            "{tin}format=rgba,settb=1/4800,setpts=PTS-STARTPTS+{t0:.6f}/TB[{tr}]".format(
                                 tin=t_in_pad, t0=t0, tr=tp_ready
                             )
                         )
@@ -9371,13 +9371,13 @@ def _build_segment_ffmpeg_spec(
                 cur_t = 'vtxt_l0_{}'.format(idx_t)
                 if loop_cnt > 0:
                     filter_lines.append(
-                        "{tin}format=rgba,loop=loop={lc}:size=1:start=0,setpts=N/({fps}*TB)+{sk:.6f}/TB[{ct}]".format(
+                        "{tin}format=rgba,loop=loop={lc}:size=1:start=0,settb=1/4800,setpts=N/({fps}*TB)+{sk:.6f}/TB[{ct}]".format(
                             tin=t_in_pad, lc=loop_cnt, fps=out_fps, sk=skip_sec, ct=cur_t
                         )
                     )
                 else:
                     filter_lines.append(
-                        "{tin}format=rgba,setpts=PTS-STARTPTS+{sk:.6f}/TB[{ct}]".format(
+                        "{tin}format=rgba,settb=1/4800,setpts=PTS-STARTPTS+{sk:.6f}/TB[{ct}]".format(
                             tin=t_in_pad, sk=skip_sec, ct=cur_t
                         )
                     )
@@ -9484,9 +9484,27 @@ def _build_segment_ffmpeg_spec(
                 sc_expr = '*'.join(sc_terms) if sc_terms else None
                 if sc_expr:
                     sn = 'vtxt_sc_{}'.format(idx_t)
+                    if has_in and anim_in == 'zoom_out':
+                        max_sc = 1.24
+                    elif has_out and anim_out == 'zoom_in':
+                        max_sc = 1.20
+                    elif has_in and anim_in == 'pop':
+                        max_sc = 1.12
+                    else:
+                        max_sc = 1.0
+                    ax = max(0.0, min(1.0, float(tc.get('x', 0.5))))
+                    ay = max(0.0, min(1.0, float(tc.get('y', 0.5))))
+                    extra_frac = max(0.0, max_sc - 1.0)
+                    pad_mx = ((int(math.ceil(out_w * max(ax, 1.0 - ax) * extra_frac)) + 5) // 2) * 2
+                    pad_my = ((int(math.ceil(out_h * max(ay, 1.0 - ay) * extra_frac)) + 5) // 2) * 2
+                    canvas_w = out_w + 2 * pad_mx
+                    canvas_h = out_h + 2 * pad_my
                     filter_lines.append(
-                        "[{ct}]scale=w='max(2,trunc(iw*({sc})/2)*2)':h='max(2,trunc(ih*({sc})/2)*2)':eval=frame,format=rgba[{sn}]".format(
-                            ct=cur_t, sc=sc_expr, sn=sn
+                        "[{ct}]scale=w='max(2,trunc(iw*({sc})/2)*2)':h='max(2,trunc(ih*({sc})/2)*2)':eval=frame,"
+                        "pad=w={cw}:h={ch}:x='clip({pmx}+({ow}-iw)*{ax:.4f},0,ow-iw)':y='clip({pmy}+({oh}-ih)*{ay:.4f},0,oh-ih)':color=0x00000000:eval=frame,"
+                        "crop=w={ow}:h={oh}:x={pmx}:y={pmy},format=rgba[{sn}]".format(
+                            ct=cur_t, sc=sc_expr, cw=canvas_w, ch=canvas_h,
+                            pmx=pad_mx, pmy=pad_my, ow=out_w, oh=out_h, ax=ax, ay=ay, sn=sn,
                         )
                     )
                     cur_t = sn
@@ -9519,8 +9537,8 @@ def _build_segment_ffmpeg_spec(
                     elif anim_out == 'slide_down':
                         y_terms.append("if(gt({lt},{st:.6f}),(1-{e})*H*0.18,0)".format(lt=lt, st=d_out_st, e=e_o))
 
-                x_base = "(W-w)/2" if sc_expr else "0"
-                y_base = "(H-h)/2" if sc_expr else "0"
+                x_base = "0"
+                y_base = "0"
                 x_expr = x_base + ('' if not x_terms else '+' + '+'.join(x_terms))
                 y_expr = y_base + ('' if not y_terms else '+' + '+'.join(y_terms))
 
@@ -9916,6 +9934,15 @@ def build_export_pipeline(project, paths_obj, options):
         sw_crf_map = {'super': '11', 'high': '14', 'medium': '18', 'low': '23'}
         rate_args = ['-rc', 'vbr', '-cq', nvenc_cq_map[quality], '-b:v', '0'] if use_nvenc else ['-crf', sw_crf_map[quality]]
 
+    if max(out_w, out_h) > 2560 and out_fps > 30:
+        h264_level = '5.2'
+    elif max(out_w, out_h) > 1920:
+        h264_level = '5.1'
+    elif out_fps > 30 and max(out_w, out_h) >= 1920:
+        h264_level = '4.2'
+    else:
+        h264_level = '4.1'
+
     if codec == 'h265':
         if use_nvenc:
             video_codec_args = ['-c:v', 'hevc_nvenc', '-preset', 'p5', '-tune', 'hq'] + rate_args + ['-tag:v', 'hvc1']
@@ -9928,7 +9955,7 @@ def build_export_pipeline(project, paths_obj, options):
             '-tune', 'hq',
         ] + rate_args + [
             '-profile:v', 'high',
-            '-level', '5.1' if max(out_w, out_h) > 1920 else '4.1',
+            '-level', h264_level,
         ]
     else:
         video_codec_args = [
@@ -9936,7 +9963,7 @@ def build_export_pipeline(project, paths_obj, options):
             '-preset', 'medium',
         ] + rate_args + [
             '-profile:v', 'high',
-            '-level', '5.1' if max(out_w, out_h) > 1920 else '4.1',
+            '-level', h264_level,
         ]
 
     raw_abr = re.sub(r'\s*kbps$', 'k', str(options.get('audioBitrate') or '192k').lower())
@@ -14030,7 +14057,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         if m:
             proj_id = urllib.parse.unquote(m.group(1))
             filename = urllib.parse.unquote(m.group(2))
-            return self._handle_download_export(proj_id, filename, head_only=head_only)
+            return self._handle_download_export(proj_id, filename, head_only=head_only, query=query)
 
         m = RE_PROJECT_EXPORTS_LIST.match(req_path)
         if m:
@@ -17750,18 +17777,23 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             _terminate_process_gracefully(proc_to_stop)
         return self.send_json(200, {'ok': True, 'job': job_copy})
 
-    def _handle_download_export(self, proj_id, filename, head_only=False):
+    def _handle_download_export(self, proj_id, filename, head_only=False, query=None):
         paths_obj = get_project_paths(proj_id)
         if not paths_obj:
             return self.send_text(400, 'Invalid project id', head_only=head_only)
         safe_name = os.path.basename(filename or '')
         if not safe_name or safe_name.startswith('.'):
             return self.send_text(400, 'Invalid filename', head_only=head_only)
-        file_path = os.path.join(paths_obj['exportsDir'], safe_name)
-        if not os.path.isfile(file_path):
+        exports_real = os.path.realpath(paths_obj['exportsDir'])
+        real_path = os.path.realpath(os.path.join(exports_real, safe_name))
+        if not real_path.startswith(exports_real + os.sep) or not os.path.isfile(real_path):
             return self.send_text(404, 'Exported file not found', head_only=head_only)
+        inline_vals = (query or {}).get('inline') if isinstance(query, dict) else None
+        is_inline = bool(inline_vals and str(inline_vals[0]).strip().lower() in ('1', 'true', 'yes'))
+        if is_inline:
+            return self._send_range_media_file(real_path, content_type='video/mp4', head_only=head_only, cacheable=False)
         return self.send_file_response(
-            file_path,
+            real_path,
             content_type='video/mp4',
             download_name=safe_name,
             head_only=head_only,
@@ -17790,13 +17822,18 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                                 continue
                             st = entry.stat(follow_symlinks=False)
                             meta = _get_or_probe_export_meta(exports_dir, entry.name, st)
+                            quoted_fname = urllib.parse.quote(entry.name)
                             items.append({
                                 'filename': entry.name,
+                                'fullPath': os.path.abspath(os.path.join(exports_dir, entry.name)),
                                 'size': st.st_size,
                                 'mtimeMs': st.st_mtime * 1000.0,
                                 'createdAt': iso_from_ts(st.st_mtime),
                                 'downloadUrl': '/api/projects/{}/exports/file/{}'.format(
-                                    paths_obj['id'], urllib.parse.quote(entry.name)
+                                    paths_obj['id'], quoted_fname
+                                ),
+                                'previewUrl': '/api/projects/{}/exports/file/{}?inline=1'.format(
+                                    paths_obj['id'], quoted_fname
                                 ),
                                 'timelineFrames24': int(meta.get('timelineFrames24') or 0),
                                 'videoFrames': int(meta.get('videoFrames') or 0),

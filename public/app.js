@@ -346,6 +346,8 @@
     exportChunksItems: [],
     exportHistoryLoadedForProjectId: null,
     exportHistoryMatchingVideos: [],
+    pendingExportFileDelete: null,
+    activeExportPreviewItem: null,
     activeAudioExtractions: new Map(),
     audioExtractionPromises: new Map(),
     activeInterpolations: new Map(), // `${sourceId}::${engine}` -> { jobId, sourceId, status, percent, engine }
@@ -997,6 +999,22 @@
     cancelCleanChunksBtn: document.getElementById('cancelCleanChunksBtn'),
     confirmCleanChunksBtn: document.getElementById('confirmCleanChunksBtn'),
     exportChunksList: document.getElementById('exportChunksList'),
+
+    deleteExportFileModal: document.getElementById('deleteExportFileModal'),
+    closeDeleteExportFileBtn: document.getElementById('closeDeleteExportFileBtn'),
+    deleteExportFileMessage: document.getElementById('deleteExportFileMessage'),
+    cancelDeleteExportFileBtn: document.getElementById('cancelDeleteExportFileBtn'),
+    confirmDeleteExportFileBtn: document.getElementById('confirmDeleteExportFileBtn'),
+
+    exportVideoPreviewModal: document.getElementById('exportVideoPreviewModal'),
+    exportVideoPreviewTitle: document.getElementById('exportVideoPreviewTitle'),
+    exportVideoPreviewMeta: document.getElementById('exportVideoPreviewMeta'),
+    exportPreviewCopyPathBtn: document.getElementById('exportPreviewCopyPathBtn'),
+    exportPreviewDownloadLink: document.getElementById('exportPreviewDownloadLink'),
+    exportPreviewNativeFsBtn: document.getElementById('exportPreviewNativeFsBtn'),
+    exportPreviewNativeFsIcon: document.getElementById('exportPreviewNativeFsIcon'),
+    closeExportVideoPreviewBtn: document.getElementById('closeExportVideoPreviewBtn'),
+    exportVideoPreviewPlayer: document.getElementById('exportVideoPreviewPlayer'),
 
     deleteVideoAudioModal: document.getElementById('deleteVideoAudioModal'),
     closeDeleteVideoAudioBtn: document.getElementById('closeDeleteVideoAudioBtn'),
@@ -22973,7 +22991,7 @@
     const crf = Math.max(14, Math.min(32, Math.round(Number(el.exportCrfInput?.value) || 18)));
     const bitrateMbps = Math.max(2, Math.min(80, Math.round(Number(el.exportBitrateInput?.value) || 15)));
     return {
-      resolution: el.exportResolutionSelect?.value || '1920x1080',
+      resolution: el.exportResolutionSelect?.value || (isShortProject() ? '1080x1920' : '1920x1080'),
       codec: el.exportCodecSelect?.value === 'h265' ? 'h265' : 'h264',
       encoderMode: el.exportEncoderModeSelect?.value === 'software' ? 'software' : 'hardware',
       rateControlMode: el.exportRateControlSelect?.value || 'crf',
@@ -23456,7 +23474,171 @@
     });
   }
 
+  async function copyTextToClipboard(text) {
+    const val = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(val);
+        return true;
+      } catch {
+        // Fallback below for non-secure or restricted clipboard contexts
+      }
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, val.length);
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+
+  function resolveExportItemFullPath(item, exportsDir = '') {
+    if (item && item.fullPath) return String(item.fullPath);
+    if (!exportsDir) return String(item?.filename || '');
+    const sep = exportsDir.includes('\\') ? '\\' : '/';
+    return `${exportsDir.replace(/[\\/]+$/, '')}${sep}${item?.filename || ''}`;
+  }
+
+  function flashCopyPathButton(btn) {
+    if (!btn) return;
+    const labelEl = btn.querySelector('span:last-child');
+    if (!labelEl) return;
+    if (btn._copyResetTimer) clearTimeout(btn._copyResetTimer);
+    labelEl.textContent = 'Copied';
+    btn._copyResetTimer = setTimeout(() => {
+      labelEl.textContent = 'Path';
+      btn._copyResetTimer = null;
+    }, 1500);
+  }
+
+  function closeDeleteExportFileModal() {
+    state.pendingExportFileDelete = null;
+    if (el.confirmDeleteExportFileBtn) el.confirmDeleteExportFileBtn.disabled = false;
+    if (el.deleteExportFileModal) el.deleteExportFileModal.classList.add('hidden');
+  }
+
+  function openDeleteExportFileModal(item) {
+    if (!item || !state.project || !el.deleteExportFileModal) return;
+    state.pendingExportFileDelete = item;
+    if (el.deleteExportFileMessage) {
+      const sizeStr = formatBytes(item.size || 0);
+      el.deleteExportFileMessage.innerHTML =
+        `Permanently delete <strong>${escapeHtml(item.filename)}</strong> (${escapeHtml(sizeStr)}) from disk? This cannot be undone.`;
+    }
+    if (el.confirmDeleteExportFileBtn) el.confirmDeleteExportFileBtn.disabled = false;
+    el.deleteExportFileModal.classList.remove('hidden');
+  }
+
+  function closeExportVideoPreviewModal() {
+    if (document.fullscreenElement) {
+      try {
+        document.exitFullscreen?.()?.catch?.(() => {});
+      } catch {
+        // Ignore fullscreen exit errors
+      }
+    }
+    if (el.exportPreviewNativeFsIcon) el.exportPreviewNativeFsIcon.textContent = 'fullscreen';
+    if (el.exportVideoPreviewPlayer) {
+      try {
+        el.exportVideoPreviewPlayer.pause();
+      } catch {
+        // Ignore pause errors
+      }
+      el.exportVideoPreviewPlayer.removeAttribute('src');
+      try {
+        el.exportVideoPreviewPlayer.load();
+      } catch {
+        // Ignore load errors
+      }
+    }
+    state.activeExportPreviewItem = null;
+    if (el.exportVideoPreviewModal) el.exportVideoPreviewModal.classList.add('hidden');
+  }
+
+  function openExportVideoPreviewModal(item, exportsDir = '') {
+    if (!item || !el.exportVideoPreviewModal || !el.exportVideoPreviewPlayer) return;
+    stopPlayback();
+    const fullPath = resolveExportItemFullPath(item, exportsDir);
+    state.activeExportPreviewItem = { ...item, fullPath };
+    if (el.exportVideoPreviewTitle) {
+      el.exportVideoPreviewTitle.textContent = item.filename;
+      el.exportVideoPreviewTitle.title = fullPath;
+    }
+    if (el.exportVideoPreviewMeta) {
+      const parts = [];
+      if (Number(item.width) > 0 && Number(item.height) > 0) parts.push(`${item.width}×${item.height}`);
+      if (Number(item.fps) > 0) parts.push(`${item.fps} fps`);
+      if (Number(item.durationSec) > 0) parts.push(formatDurationShort(item.durationSec));
+      if (item.codec) parts.push(String(item.codec).toUpperCase());
+      parts.push(formatBytes(item.size || 0));
+      el.exportVideoPreviewMeta.textContent = parts.join(' • ');
+    }
+    if (el.exportPreviewDownloadLink) {
+      el.exportPreviewDownloadLink.href = item.downloadUrl;
+      el.exportPreviewDownloadLink.download = item.filename;
+    }
+    if (el.exportPreviewCopyPathBtn) {
+      el.exportPreviewCopyPathBtn.title = `Copy full file path to clipboard:\n${fullPath}`;
+      el.exportPreviewCopyPathBtn.onclick = async () => {
+        const ok = await copyTextToClipboard(fullPath);
+        if (ok) {
+          flashCopyPathButton(el.exportPreviewCopyPathBtn);
+          showToast(`Copied path to clipboard: ${fullPath}`, 'success');
+        } else {
+          showToast('Could not copy path to clipboard.', 'error');
+        }
+      };
+    }
+    if (el.exportPreviewNativeFsIcon) {
+      el.exportPreviewNativeFsIcon.textContent = document.fullscreenElement ? 'fullscreen_exit' : 'fullscreen';
+    }
+    const inlineUrl = item.previewUrl || `${item.downloadUrl}${String(item.downloadUrl || '').includes('?') ? '&' : '?'}inline=1`;
+    el.exportVideoPreviewPlayer.src = inlineUrl;
+    el.exportVideoPreviewModal.classList.remove('hidden');
+    el.exportVideoPreviewPlayer.play().catch(() => {});
+  }
+
+  async function confirmDeleteExportFile() {
+    const item = state.pendingExportFileDelete;
+    if (!item || !state.project) {
+      closeDeleteExportFileModal();
+      return;
+    }
+    if (el.confirmDeleteExportFileBtn) el.confirmDeleteExportFileBtn.disabled = true;
+    // Release any open preview stream handle before deleting on Windows
+    if (
+      state.activeExportPreviewItem?.filename === item.filename ||
+      (el.exportVideoPreviewModal && !el.exportVideoPreviewModal.classList.contains('hidden'))
+    ) {
+      closeExportVideoPreviewModal();
+    }
+    try {
+      await apiJson(
+        `/api/projects/${encodeURIComponent(state.project.id)}/exports/file/${encodeURIComponent(item.filename)}`,
+        { method: 'DELETE' }
+      );
+      closeDeleteExportFileModal();
+      showToast(`Deleted "${item.filename}" from disk`, 'success');
+      await refreshExportHistoryList();
+    } catch (err) {
+      if (el.confirmDeleteExportFileBtn) el.confirmDeleteExportFileBtn.disabled = false;
+      showToast(`Failed to delete export: ${err.message}`, 'error');
+    }
+  }
+
   function closeExportHistoryModal() {
+    closeDeleteExportFileModal();
+    closeExportVideoPreviewModal();
     if (el.cleanExportChunksConfirmBar) el.cleanExportChunksConfirmBar.classList.add('hidden');
     if (el.exportHistoryModal) {
       el.exportHistoryModal.classList.add('hidden');
@@ -23492,13 +23674,39 @@
       if (Number(item.fps) > 0) tags.push(`<span class="export-chunk-tag">${item.fps} fps</span>`);
       if (item.codec) tags.push(`<span class="export-chunk-tag">${escapeHtml(String(item.codec).toUpperCase())}</span>`);
       if (item.audioOnly) tags.push('<span class="export-chunk-tag">Audio Replaced</span>');
-      info.innerHTML = `
-        <div class="export-history-name" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</div>
-        <div class="export-history-meta">${escapeHtml(dateStr)} • ${formatBytes(item.size)}${tags.length ? `<span class="export-history-row-badges">${tags.join('')}</span>` : ''}</div>
-      `;
+
+      const nameBtn = document.createElement('button');
+      nameBtn.type = 'button';
+      nameBtn.className = 'export-history-name-btn';
+      nameBtn.title = `Preview full screen: ${item.filename}`;
+      nameBtn.innerHTML =
+        `<span class="material-symbols-rounded export-history-play-icon">play_circle</span>` +
+        `<span class="export-history-name-text">${escapeHtml(item.filename)}</span>`;
+      nameBtn.onclick = () => openExportVideoPreviewModal(item, exportsDir);
+
+      const metaDiv = document.createElement('div');
+      metaDiv.className = 'export-history-meta';
+      metaDiv.innerHTML = `${escapeHtml(dateStr)} • ${formatBytes(item.size)}${tags.length ? `<span class="export-history-row-badges">${tags.join('')}</span>` : ''}`;
+      info.append(nameBtn, metaDiv);
 
       const actions = document.createElement('div');
       actions.className = 'export-history-actions';
+
+      const fullPath = resolveExportItemFullPath(item, exportsDir);
+      const pathBtn = document.createElement('button');
+      pathBtn.type = 'button';
+      pathBtn.className = 'btn btn-outlined btn-sm';
+      pathBtn.title = `Copy full file path to clipboard:\n${fullPath}`;
+      pathBtn.innerHTML = '<span class="material-symbols-rounded">content_copy</span><span>Path</span>';
+      pathBtn.onclick = async () => {
+        const ok = await copyTextToClipboard(fullPath);
+        if (ok) {
+          flashCopyPathButton(pathBtn);
+          showToast(`Copied path to clipboard: ${fullPath}`, 'success');
+        } else {
+          showToast('Could not copy path to clipboard.', 'error');
+        }
+      };
 
       const dlLink = document.createElement('a');
       dlLink.href = item.downloadUrl;
@@ -23511,26 +23719,9 @@
       delBtn.className = 'btn btn-danger btn-sm';
       delBtn.title = `Delete "${item.filename}" from disk`;
       delBtn.innerHTML = '<span class="material-symbols-rounded">delete</span><span>Delete</span>';
-      delBtn.onclick = async () => {
-        if (!state.project) return;
-        if (!window.confirm(`Permanently delete "${item.filename}" from disk? This cannot be undone.`)) {
-          return;
-        }
-        delBtn.disabled = true;
-        try {
-          await apiJson(
-            `/api/projects/${state.project.id}/exports/file/${encodeURIComponent(item.filename)}`,
-            { method: 'DELETE' }
-          );
-          showToast(`Deleted "${item.filename}" from disk`, 'success');
-          await refreshExportHistoryList();
-        } catch (err) {
-          delBtn.disabled = false;
-          showToast(`Failed to delete export: ${err.message}`, 'error');
-        }
-      };
+      delBtn.onclick = () => openDeleteExportFileModal(item);
 
-      actions.append(dlLink, delBtn);
+      actions.append(pathBtn, dlLink, delBtn);
       row.append(info, actions);
       el.exportHistoryList.appendChild(row);
     }
@@ -26128,6 +26319,41 @@
         if (e.target === el.exportHistoryModal) closeExportHistoryModal();
       });
     }
+    if (el.closeDeleteExportFileBtn) el.closeDeleteExportFileBtn.onclick = closeDeleteExportFileModal;
+    if (el.cancelDeleteExportFileBtn) el.cancelDeleteExportFileBtn.onclick = closeDeleteExportFileModal;
+    if (el.confirmDeleteExportFileBtn) el.confirmDeleteExportFileBtn.onclick = confirmDeleteExportFile;
+    if (el.deleteExportFileModal) {
+      el.deleteExportFileModal.addEventListener('mousedown', (e) => {
+        if (e.target === el.deleteExportFileModal) closeDeleteExportFileModal();
+      });
+    }
+    if (el.closeExportVideoPreviewBtn) el.closeExportVideoPreviewBtn.onclick = closeExportVideoPreviewModal;
+    if (el.exportVideoPreviewModal) {
+      el.exportVideoPreviewModal.addEventListener('mousedown', (e) => {
+        if (
+          e.target === el.exportVideoPreviewModal ||
+          e.target.classList?.contains('export-preview-stage')
+        ) {
+          closeExportVideoPreviewModal();
+        }
+      });
+    }
+    if (el.exportPreviewNativeFsBtn) {
+      el.exportPreviewNativeFsBtn.onclick = () => {
+        const target = el.exportVideoPreviewModal?.querySelector('.export-preview-shell') || el.exportVideoPreviewPlayer;
+        if (!target) return;
+        if (document.fullscreenElement) {
+          document.exitFullscreen?.()?.catch?.(() => {});
+        } else {
+          target.requestFullscreen?.()?.catch?.(() => {});
+        }
+      };
+    }
+    document.addEventListener('fullscreenchange', () => {
+      if (el.exportPreviewNativeFsIcon) {
+        el.exportPreviewNativeFsIcon.textContent = document.fullscreenElement ? 'fullscreen_exit' : 'fullscreen';
+      }
+    });
     el.closeExportModalBtn.onclick = () => {
       if (state.activeExportJob) {
         openCancelExportConfirmModal();
@@ -27411,6 +27637,14 @@
         return;
       }
 
+      if (e.key === 'Escape' && el.deleteExportFileModal && !el.deleteExportFileModal.classList.contains('hidden')) {
+        closeDeleteExportFileModal();
+        return;
+      }
+      if (e.key === 'Escape' && el.exportVideoPreviewModal && !el.exportVideoPreviewModal.classList.contains('hidden')) {
+        closeExportVideoPreviewModal();
+        return;
+      }
       if (e.key === 'Escape' && el.exportHistoryModal && !el.exportHistoryModal.classList.contains('hidden')) {
         closeExportHistoryModal();
         return;

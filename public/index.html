@@ -12,7 +12,7 @@
     rel="stylesheet"
   />
   <link rel="preload" as="font" type="font/woff2" href="/fonts/material-symbols-rounded.woff2?v=20261227h" crossorigin />
-  <link rel="stylesheet" href="/styles.css?v=20261227h" />
+  <link rel="stylesheet" href="/styles.css?v=20261228a" />
 </head>
 <body>
   <!-- Startup Loading Splash (#8) -->
@@ -1717,6 +1717,65 @@
     </div>
   </div>
 
+  <!-- Modal 7b: Delete Exported Video Confirmation -->
+  <div id="deleteExportFileModal" class="modal-backdrop modal-backdrop-top hidden" role="dialog" aria-modal="true" aria-labelledby="deleteExportFileTitle">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-red)">warning</span>
+          <h3 id="deleteExportFileTitle">Delete Exported Video?</h3>
+        </div>
+        <button id="closeDeleteExportFileBtn" type="button" class="icon-btn icon-btn-sm" title="Cancel">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="deleteExportFileMessage" class="danger-summary">Permanently delete this exported MP4 from disk? This cannot be undone.</p>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelDeleteExportFileBtn" type="button" class="btn btn-outlined">Cancel</button>
+        <button id="confirmDeleteExportFileBtn" type="button" class="btn btn-danger">
+          <span class="material-symbols-rounded">delete</span>
+          <span>Delete Permanently</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 7c: Full-Screen Exported Video Preview -->
+  <div id="exportVideoPreviewModal" class="modal-backdrop export-preview-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="exportVideoPreviewTitle">
+    <div class="export-preview-shell">
+      <div class="export-preview-topbar">
+        <div class="export-preview-heading">
+          <span class="material-symbols-rounded">movie</span>
+          <div class="export-preview-titles">
+            <h3 id="exportVideoPreviewTitle" class="export-preview-title">Export Preview</h3>
+            <div id="exportVideoPreviewMeta" class="export-preview-meta"></div>
+          </div>
+        </div>
+        <div class="export-preview-actions">
+          <button id="exportPreviewCopyPathBtn" type="button" class="btn btn-outlined btn-sm" title="Copy full file path to clipboard">
+            <span class="material-symbols-rounded">content_copy</span>
+            <span>Path</span>
+          </button>
+          <a id="exportPreviewDownloadLink" href="#" download class="btn btn-tonal btn-sm">
+            <span class="material-symbols-rounded">download</span>
+            <span>Download</span>
+          </a>
+          <button id="exportPreviewNativeFsBtn" type="button" class="icon-btn icon-btn-sm" title="Browser Fullscreen">
+            <span id="exportPreviewNativeFsIcon" class="material-symbols-rounded">fullscreen</span>
+          </button>
+          <button id="closeExportVideoPreviewBtn" type="button" class="icon-btn icon-btn-sm" title="Close (Esc)">
+            <span class="material-symbols-rounded">close</span>
+          </button>
+        </div>
+      </div>
+      <div class="export-preview-stage">
+        <video id="exportVideoPreviewPlayer" class="export-preview-video" controls playsinline preload="metadata"></video>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal 8: Delete Video Track Clip With Linked Audio Confirmation -->
   <div id="deleteVideoAudioModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteVideoAudioTitle">
     <div class="modal-card modal-md">
@@ -3383,7 +3442,7 @@
     </div>
   </div>
 
-  <script src="/text-renderer.js?v=20261227h"></script>
-  <script src="/app.js?v=20261227j"></script>
+  <script src="/text-renderer.js?v=20261228a"></script>
+  <script src="/app.js?v=20261228a"></script>
 </body>
 </html>

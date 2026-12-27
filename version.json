@@ -1,11 +1,26 @@
 {
-  "version": "1.24.3",
+  "version": "1.25.0",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.25.0",
+      "type": "minor",
+      "date": "2026-12-28",
+      "title": "Fix Text Missing in Shorts/Main Exports & Upgrade Exported Videos UI",
+      "changes": [
+        "Fixed text overlays disappearing or shrinking to 54x96 in Shorts and Main exports when using pop, zoom_in, or zoom_out animations by wrapping scale=eval=frame in anchor-pinned fixed-size pad/crop so FFmpeg overlay never locks to Frame 0 dimensions",
+        "Selected H.264 level 4.2 for 1080p (>30 fps) and 5.2 for >1440p (>30 fps) on NVENC/x264 exports so 48 fps 1080x1920 and 1920x1080 encodes no longer fail with Invalid Level",
+        "Set exact 1/4800 timebase (settb=1/4800) for static PNG and credits_scroll text overlays so 24 fps and 48 fps exports advance with exact integer PTS",
+        "Bumped EXPORT_CHUNK_CACHE_SCHEMA to 2 to automatically invalidate cached chunk MOVs rendered with the old text scaling graph, fixed credits_scroll base height scale parity in text-renderer.js, and made collectCustomExportPrefs() fall back to 1080x1920 on Shorts",
+        "Replaced browser confirm() on Exported Videos deletion with an in-app confirmation modal (closing any active preview stream before deleting on Windows)",
+        "Made Exported Videos filenames clickable to open a full-screen preview pop-up backed by HTTP Range (?inline=1) seeking and browser fullscreen toggle",
+        "Added a Path button next to each exported video (and inside the preview header) to copy its full disk path to the clipboard"
+      ]
+    },
     {
       "version": "1.24.3",
       "type": "tiny",

@@ -651,7 +651,7 @@
 
     // Credits scroll special mode
     if (clip.template === 'credits_scroll') {
-      const m = measureCreditsHeight(clip, width, height);
+      const m = measureCreditsHeight(clip, width, opts.creditsCanvasMode ? (opts.creditsBaseHeight || height) : height);
       if (opts.creditsCanvasMode) {
         ctx.save();
         ctx.globalAlpha = clip.opacity;
@@ -1022,13 +1022,14 @@
     await ensureFontLoaded(c.fontFamily, 400, c.italic);
 
     if (c.template === 'credits_scroll') {
-      const m = measureCreditsHeight(c, outW);
+      const m = measureCreditsHeight(c, outW, outH);
       const canvas = document.createElement('canvas');
       canvas.width = outW;
       canvas.height = m.totalHeight;
       const ctx = canvas.getContext('2d');
       drawTextClipFrame(ctx, c, outW, m.totalHeight, 0, c.durationFrames / 24, {
         creditsCanvasMode: true,
+        creditsBaseHeight: outH,
         skipDimBackdrop: true,
         fps: outFps,
       });
