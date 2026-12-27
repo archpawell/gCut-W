@@ -221,6 +221,9 @@
     expandedPreviewActive: false,
     interpQueueOpen: false,
     recentInterpHistory: new Map(),
+    interpBatchCompletedCount: 0,
+    reverseBatchCompletedCount: 0,
+    scale2kBatchCompletedCount: 0,
     customFonts: [],
     textHitBounds: new Map(),
     lastTextRenderKey: null,
@@ -3340,7 +3343,7 @@
     let keep24Count = 0;
     let totalVideoClips = 0;
     let missingRife = false;
-    let convertingPercent = 0;
+    let convertingPercentSum = 0;
     const convertingPairs = new Set();
     const unconvertedPairs = new Set();
 
@@ -3361,9 +3364,10 @@
       const pairKey = `${clip.sourceId}::${clipEng}`;
       const activeJob = getActiveInterpJob(clip.sourceId, clipEng);
       if (activeJob && (activeJob.status === 'queued' || activeJob.status === 'running')) {
-        convertingPairs.add(pairKey);
-        const pct = Math.max(0, Math.min(99, Math.round(Number(activeJob.percent) || 0)));
-        if (pct > convertingPercent) convertingPercent = pct;
+        if (!convertingPairs.has(pairKey)) {
+          convertingPairs.add(pairKey);
+          convertingPercentSum += Math.max(0, Math.min(99, Math.round(Number(activeJob.percent) || 0)));
+        }
       } else if (!isSourceReady48(src, clipEng)) {
         unconvertedPairs.add(pairKey);
         if (clipEng === 'rife' && !state.systemStatus.rifeFound) {
@@ -3373,6 +3377,7 @@
     }
 
     const convertingCount = convertingPairs.size;
+    const convertingPercent = convertingCount > 0 ? Math.round(convertingPercentSum / convertingCount) : 0;
     const unconvertedCount = unconvertedPairs.size;
     const ready = !is48Project || (convertingCount === 0 && unconvertedCount === 0);
     return {
@@ -3460,6 +3465,18 @@
     el.interpQueuePopover.style.top = `${Math.round(r.bottom + 6)}px`;
   }
 
+  function computeBatchAveragePercent(activeJobs, completedCount = 0) {
+    const active = Array.isArray(activeJobs) ? activeJobs : [];
+    const done = Math.max(0, Math.round(Number(completedCount) || 0));
+    const total = active.length + done;
+    if (total <= 0) return 0;
+    let sum = done * 100;
+    for (const j of active) {
+      sum += Math.max(0, Math.min(99, Number(j?.percent) || 0));
+    }
+    return Math.max(0, Math.min(99, Math.round(sum / total)));
+  }
+
   function syncProjectFpsUI() {
     const fps = getProjectTargetFps();
     const eng = getProjectInterpEngine();
@@ -3486,15 +3503,18 @@
         el.interpStatusBadge.classList.remove('is-rife');
         if (state.interpQueueOpen) closeInterpQueuePopover();
         state.recentInterpHistory.clear();
+        state.interpBatchCompletedCount = 0;
       } else {
         const running = jobs.find((j) => j.status === 'running') || jobs[0];
-        const pct = Math.max(0, Math.min(99, Math.round(Number(running.percent) || 0)));
-        el.interpStatusText.textContent = `48 fp ${pct}%`;
+        const done = state.interpBatchCompletedCount || 0;
+        const totalBatch = jobs.length + done;
+        const pct = computeBatchAveragePercent(jobs, done);
+        el.interpStatusText.textContent = jobs.length > 1 ? `48 fp ${pct}% (${jobs.length})` : `48 fp ${pct}%`;
         el.interpStatusBadge.classList.toggle('is-rife', running.engine === 'rife');
         el.interpStatusBadge.classList.remove('hidden');
         el.interpStatusBadge.title =
-          jobs.length > 1
-            ? `${jobs.length} clips in 48 fps queue — click to view progress`
+          totalBatch > 1
+            ? `${jobs.length} active in 48 fps queue • ${pct}% avg (${done}/${totalBatch} done) — click to view progress`
             : 'Click to view 48 fps conversion queue';
         if (state.interpQueueOpen) renderInterpQueuePopover();
       }
@@ -3589,10 +3609,10 @@
     );
     if (jobs.length === 0) {
       el.reverseStatusBadge.classList.add('hidden');
+      state.reverseBatchCompletedCount = 0;
       return;
     }
-    const running = jobs.find((j) => j.status === 'running') || jobs[0];
-    const pct = Math.max(0, Math.min(99, Math.round(Number(running.percent) || 0)));
+    const pct = computeBatchAveragePercent(jobs, state.reverseBatchCompletedCount);
     el.reverseStatusText.textContent = jobs.length > 1 ? `Reversing (${jobs.length}) ${pct}%` : `Reversing ${pct}%`;
     el.reverseStatusBadge.classList.remove('hidden');
   }
@@ -3656,7 +3676,9 @@
           const j = res?.job;
           if (!j) break;
           if (j.status === 'completed') {
-            state.activeReversals.delete(stateKey);
+            if (state.activeReversals.delete(stateKey)) {
+              state.reverseBatchCompletedCount += 1;
+            }
             if (j.reversedCacheEntry) {
               applyCompletedReverseEntry(projectId, j.sourceId, j.cacheKey || cacheKey, j.reversedCacheEntry, j.source);
             }
@@ -3796,7 +3818,9 @@
           const jKey = getInterpJobKey(j.sourceId, jEng);
 
           if (j.status === 'completed') {
-            state.activeInterpolations.delete(jKey);
+            if (state.activeInterpolations.delete(jKey) && !j.skippedNative) {
+              state.interpBatchCompletedCount += 1;
+            }
             state.recentInterpHistory.set(jKey, {
               sourceId: j.sourceId,
               sourceName: j.source?.name || '',
@@ -3891,6 +3915,7 @@
     if (!state.project) return;
     const projectId = state.project.id;
     state.activeInterpolations.clear();
+    state.interpBatchCompletedCount = 0;
     try {
       const data = await apiJson(`/api/projects/${projectId}/interpolate`);
       for (const job of data.jobs || []) {
@@ -4164,8 +4189,11 @@
     resumeProjectInterpolations();
     scheduleStaleAiMorphRegens();
     state.activeReversals.clear();
+    state.reverseBatchCompletedCount = 0;
     syncReverseStatusBadgeUI();
     state.activeScale2kJobs.clear();
+    state.scale2kBatchCompletedCount = 0;
+    state.interpBatchCompletedCount = 0;
     state.recentScale2kHistory.clear();
     cancelledScale2kJobIds.clear();
     state.scale2kBatchCancelling = false;
@@ -15305,13 +15333,19 @@
       el.scale2kStatusBadge.classList.add('hidden');
       closeScale2kQueuePopover();
       state.recentScale2kHistory.clear();
+      state.scale2kBatchCompletedCount = 0;
       return;
     }
     const active = jobs.find((j) => j.status === 'running') || jobs[0];
     const queuedCount = jobs.filter((j) => j.status === 'queued').length;
-    const pct = Math.max(0, Math.min(99, Math.round(Number(active.percent) || 0)));
+    const done = state.scale2kBatchCompletedCount || 0;
+    const totalBatch = jobs.length + done;
+    const pct = computeBatchAveragePercent(jobs, done);
     el.scale2kStatusText.textContent = jobs.length > 1 ? `2K ${pct}% (${jobs.length})` : `2K ${pct}%`;
-    el.scale2kStatusBadge.title = `${active.mode === 'downscale' ? 'Downscaling' : 'Upscaling'} to 2K (${formatScale2kEngineLabel(active.engine)})${queuedCount > 0 ? ` • ${queuedCount} queued` : ''} — click to manage queue`;
+    el.scale2kStatusBadge.title =
+      totalBatch > 1
+        ? `${active.mode === 'downscale' ? 'Downscaling' : 'Upscaling'} to 2K (${formatScale2kEngineLabel(active.engine)}) • ${pct}% avg (${done}/${totalBatch} done)${queuedCount > 0 ? ` • ${queuedCount} queued` : ''} — click to manage queue`
+        : `${active.mode === 'downscale' ? 'Downscaling' : 'Upscaling'} to 2K (${formatScale2kEngineLabel(active.engine)}) — click to manage queue`;
     el.scale2kStatusBadge.classList.remove('hidden');
     if (state.scale2kQueueOpen) {
       renderScale2kQueuePopover();
@@ -15360,7 +15394,9 @@
             recordScale2kHistory(j);
             const cur = state.activeScale2kJobs.get(sourceId);
             if (!cur || cur.id === jobId) {
-              state.activeScale2kJobs.delete(sourceId);
+              if (state.activeScale2kJobs.delete(sourceId)) {
+                state.scale2kBatchCompletedCount += 1;
+              }
             }
             syncScale2kStatusBadgeUI();
             if (j.project && state.project && state.project.id === projectId) {

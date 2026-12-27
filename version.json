@@ -1,11 +1,21 @@
 {
-  "version": "1.21.1",
+  "version": "1.21.2",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.21.2",
+      "type": "tiny",
+      "date": "2026-12-27",
+      "title": "Batch Average Percentage on Top-Bar Processing Badges",
+      "changes": [
+        "When multiple videos are queued or processing at once, top-bar progress badges for 2K scaling, 48 fps frame interpolation, and reverse generation now display the overall batch average percentage: (completed × 100 + sum of active percents) / total videos",
+        "Added done/total batch counters in badge tooltips and updated the 48 fps export readiness convertingPercent calculation to average across unique queued/running source-engine pairs"
+      ]
+    },
     {
       "version": "1.21.1",
       "type": "tiny",
