@@ -12,7 +12,7 @@
     rel="stylesheet"
   />
   <link rel="preload" as="font" type="font/woff2" href="/fonts/material-symbols-rounded.woff2?v=20261222f" crossorigin />
-  <link rel="stylesheet" href="/styles.css?v=20261227a" />
+  <link rel="stylesheet" href="/styles.css?v=20261227d" />
 </head>
 <body>
   <!-- Startup Loading Splash (#8) -->
@@ -40,7 +40,7 @@
           <img id="brandLogoImg" src="/LOGO_B.png?v=20261224a" alt="gCut-W" class="brand-logo" />
         </span>
         <span class="brand-title">gCut-W</span>
-        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.21.2</button>
+        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.22.0</button>
       </div>
       <div class="project-pill">
         <span id="activeProjectName" class="project-name-label">Loading...</span>
@@ -2949,13 +2949,23 @@
     <div class="interp-queue-header">
       <div class="interp-queue-title">
         <span class="material-symbols-rounded">autorenew</span>
-        <strong>48 fps Conversion Queue</strong>
+        <strong id="interpQueueTitleText">48 fps Conversion Queue</strong>
       </div>
       <button id="closeInterpQueueBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
         <span class="material-symbols-rounded">close</span>
       </button>
     </div>
     <div id="interpQueueList" class="interp-queue-list"></div>
+    <div id="interpQueueFooter" class="scale2k-queue-footer">
+      <button id="interpCleanQueueBtn" type="button" class="scale2k-queue-action-btn scale2k-queue-btn-clean" title="Clear waiting queue items while finishing the clip currently processing" disabled>
+        <span class="material-symbols-rounded">layers_clear</span>
+        <span id="interpCleanQueueLabel">Clean Queue</span>
+      </button>
+      <button id="interpCancelAllBtn" type="button" class="scale2k-queue-action-btn scale2k-queue-btn-cancel-all" title="Cancel all queued clips and stop the clip currently processing" disabled>
+        <span class="material-symbols-rounded">cancel</span>
+        <span id="interpCancelAllLabel">Cancel All</span>
+      </button>
+    </div>
   </div>
 
   <!-- 2K Upscaling / Scaling Queue Pop-Up (v1.18.0) -->
@@ -3102,6 +3112,6 @@
   </div>
 
   <script src="/text-renderer.js?v=20261224a"></script>
-  <script src="/app.js?v=20261227c"></script>
+  <script src="/app.js?v=20261227d"></script>
 </body>
 </html>

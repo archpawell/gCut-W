@@ -1,11 +1,23 @@
 {
-  "version": "1.21.2",
+  "version": "1.22.0",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.22.0",
+      "type": "minor",
+      "date": "2026-12-27",
+      "title": "48 fps Interpolation Queue Controls & Batch Quantity Parity",
+      "changes": [
+        "Added per-row 'X' cancel buttons, yellow 'Clean Queue' (removes waiting jobs while finishing the active clip), and red 'Cancel All' (stops active and queued jobs with graceful FFmpeg/RIFE termination and temp-file cleanup) to the 48 fps Conversion Queue pop-up",
+        "Added POST /api/projects/:id/interpolate/:jobId/cancel and atomic POST /api/projects/:id/interpolate/cancel (scope: 'queued' | 'all') with server-side cancellation hooks across both FFmpeg minterpolate and RIFE AI stages",
+        "Updated top-bar processing badges (48 fp, 2K, and Reversing) to display the total batch quantity matching the average-percentage denominator (e.g., '48 fp 25% (4)', '2K 50% (3)')",
+        "Prevented queue popover DOM churn from swallowing clicks during polling, keyed interpolation pollers by job ID so cancelled clips can be immediately re-queued, and surfaced Cancelled/Done/Failed styling in the queue list"
+      ]
+    },
     {
       "version": "1.21.2",
       "type": "tiny",

@@ -220,6 +220,7 @@
     selectedTextId: null,
     expandedPreviewActive: false,
     interpQueueOpen: false,
+    interpBatchCancelling: false,
     recentInterpHistory: new Map(),
     interpBatchCompletedCount: 0,
     reverseBatchCompletedCount: 0,
@@ -411,8 +412,13 @@
     vidMenuDownscale2kAllBtn: document.getElementById('vidMenuDownscale2kAllBtn'),
     vidMenuDownscale2kAllLabel: document.getElementById('vidMenuDownscale2kAllLabel'),
     interpQueuePopover: document.getElementById('interpQueuePopover'),
+    interpQueueTitleText: document.getElementById('interpQueueTitleText'),
     closeInterpQueueBtn: document.getElementById('closeInterpQueueBtn'),
     interpQueueList: document.getElementById('interpQueueList'),
+    interpCleanQueueBtn: document.getElementById('interpCleanQueueBtn'),
+    interpCleanQueueLabel: document.getElementById('interpCleanQueueLabel'),
+    interpCancelAllBtn: document.getElementById('interpCancelAllBtn'),
+    interpCancelAllLabel: document.getElementById('interpCancelAllLabel'),
     scale2kQueuePopover: document.getElementById('scale2kQueuePopover'),
     scale2kQueueTitleText: document.getElementById('scale2kQueueTitleText'),
     closeScale2kQueueBtn: document.getElementById('closeScale2kQueueBtn'),
@@ -3395,6 +3401,27 @@
     };
   }
 
+  function recordInterpHistory(entry) {
+    if (!entry || !entry.sourceId) return;
+    const eng = entry.engine === 'rife' ? 'rife' : 'ffmpeg';
+    const jobId = entry.jobId || entry.id || '';
+    const key = jobId || getInterpJobKey(entry.sourceId, eng);
+    if (state.recentInterpHistory.has(key)) state.recentInterpHistory.delete(key);
+    state.recentInterpHistory.set(key, {
+      jobId,
+      sourceId: entry.sourceId,
+      sourceName: entry.sourceName || getSourceById(entry.sourceId)?.name || '',
+      engine: eng,
+      status: entry.status || 'completed',
+      percent: entry.status === 'completed' ? 100 : Math.max(0, Math.min(99, Math.round(Number(entry.percent) || 0))),
+    });
+    while (state.recentInterpHistory.size > 10) {
+      const oldestKey = state.recentInterpHistory.keys().next().value;
+      if (oldestKey === undefined) break;
+      state.recentInterpHistory.delete(oldestKey);
+    }
+  }
+
   function closeInterpQueuePopover() {
     state.interpQueueOpen = false;
     if (el.interpQueuePopover) el.interpQueuePopover.classList.add('hidden');
@@ -3405,43 +3432,96 @@
     const active = Array.from(state.activeInterpolations.values()).filter(
       (j) => j && (j.status === 'queued' || j.status === 'running')
     );
-    active.sort((a, b) => (a.status === 'running' ? 0 : 1) - (b.status === 'running' ? 0 : 1));
-    const recent = Array.from(state.recentInterpHistory.values()).slice(-6).reverse();
-    const rows = active.concat(recent);
-    if (rows.length === 0) {
-      el.interpQueueList.innerHTML = '<div class="interp-queue-empty">No 48 fps conversions active.</div>';
-      return;
+    active.sort((a, b) => {
+      const ra = a.status === 'running' ? 0 : 1;
+      const rb = b.status === 'running' ? 0 : 1;
+      if (ra !== rb) return ra - rb;
+      return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+    });
+    const activeKeys = new Set(active.map((j) => getInterpJobKey(j.sourceId, j.engine)));
+    const activeCount = active.length;
+    const queuedCount = active.filter((j) => j.status === 'queued').length;
+
+    if (el.interpQueueTitleText) {
+      el.interpQueueTitleText.textContent =
+        activeCount > 0 ? `48 fps Conversion Queue (${activeCount})` : '48 fps Conversion Queue';
     }
-    el.interpQueueList.innerHTML = rows
-      .map((j) => {
-        const src = getSourceById(j.sourceId);
-        const name = escapeHtml(src?.name || j.sourceName || j.sourceId || 'Clip');
-        const isRife = j.engine === 'rife';
-        const engText = isRife ? 'RIFE' : 'FFmpeg';
-        const pct = j.status === 'completed' ? 100 : Math.max(0, Math.min(99, Math.round(Number(j.percent) || 0)));
-        const isRunning = j.status === 'running';
-        const statusText =
-          j.status === 'completed' ? 'Done' : j.status === 'failed' ? 'Failed' : isRunning ? `${pct}%` : 'Queued';
-        const miniLoaderHtml = isRunning
-          ? '<picture class="gcut-loader gcut-loader-xs" aria-hidden="true"><source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" /><img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" /></picture>'
-          : '';
-        return `<div class="interp-queue-item">
-          <div class="interp-queue-row">
-            <span class="interp-queue-name-wrap">
-              ${miniLoaderHtml}
-              <span class="interp-queue-name" title="${name}">${name}</span>
-            </span>
-            <span class="interp-queue-meta">
-              <span class="interp-queue-eng${isRife ? ' is-rife' : ''}">${engText}</span>
-              <span>${statusText}</span>
-            </span>
-          </div>
-          <div class="interp-queue-bar">
-            <div class="interp-queue-bar-fill${isRife ? ' is-rife' : ''}" style="width:${pct}%"></div>
-          </div>
-        </div>`;
-      })
-      .join('');
+    if (el.interpCleanQueueBtn) {
+      el.interpCleanQueueBtn.disabled = state.interpBatchCancelling || queuedCount === 0;
+    }
+    if (el.interpCleanQueueLabel) {
+      el.interpCleanQueueLabel.textContent = queuedCount > 0 ? `Clean Queue (${queuedCount})` : 'Clean Queue';
+    }
+    if (el.interpCancelAllBtn) {
+      el.interpCancelAllBtn.disabled = state.interpBatchCancelling || activeCount === 0;
+    }
+    if (el.interpCancelAllLabel) {
+      el.interpCancelAllLabel.textContent = activeCount > 0 ? `Cancel All (${activeCount})` : 'Cancel All';
+    }
+
+    const recent = Array.from(state.recentInterpHistory.values())
+      .filter((j) => j && !activeKeys.has(getInterpJobKey(j.sourceId, j.engine)))
+      .slice(-6)
+      .reverse();
+    const rows = active.concat(recent);
+    let html = '';
+    if (rows.length === 0) {
+      html = '<div class="interp-queue-empty">No 48 fps conversions active.</div>';
+    } else {
+      html = rows
+        .map((j) => {
+          const src = getSourceById(j.sourceId);
+          const name = escapeHtml(src?.name || j.sourceName || j.sourceId || 'Clip');
+          const isRife = j.engine === 'rife';
+          const engText = isRife ? 'RIFE' : 'FFmpeg';
+          const isRunning = j.status === 'running';
+          const isQueued = j.status === 'queued';
+          const isDone = j.status === 'completed';
+          const isCancelled = j.status === 'cancelled';
+          const isFailed = j.status === 'failed';
+          const pct = isDone ? 100 : Math.max(0, Math.min(99, Math.round(Number(j.percent) || 0)));
+          const statusText = isDone
+            ? 'Done'
+            : isFailed
+              ? 'Failed'
+              : isCancelled
+                ? 'Cancelled'
+                : isRunning
+                  ? `${pct}%`
+                  : 'Queued';
+          const statusCls = isDone ? ' is-done' : isFailed ? ' is-failed' : isCancelled ? ' is-cancelled' : '';
+          const itemCls = isFailed ? ' is-failed' : isCancelled ? ' is-cancelled' : '';
+          const barCls = isDone ? ' is-done' : isFailed ? ' is-failed' : isCancelled ? ' is-cancelled' : '';
+          const miniLoaderHtml = isRunning
+            ? '<picture class="gcut-loader gcut-loader-xs" aria-hidden="true"><source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" /><img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" /></picture>'
+            : '';
+          const cancelBtnHtml =
+            isRunning || isQueued
+              ? `<button type="button" class="scale2k-queue-cancel-btn interp-queue-cancel-btn" data-job-id="${escapeHtml(j.jobId)}" data-source-id="${escapeHtml(j.sourceId)}" data-engine="${escapeHtml(j.engine)}" title="${isRunning ? 'Cancel current 48 fps job' : 'Remove from 48 fps queue'}" aria-label="Cancel ${name}"><span class="material-symbols-rounded">close</span></button>`
+              : '';
+          return `<div class="interp-queue-item${itemCls}">
+            <div class="interp-queue-row">
+              <span class="interp-queue-name-wrap">
+                ${miniLoaderHtml}
+                <span class="interp-queue-name" title="${name}">${name}</span>
+              </span>
+              <span class="interp-queue-meta">
+                <span class="interp-queue-eng${isRife ? ' is-rife' : ''}">${engText}</span>
+                <span class="scale2k-queue-status${statusCls}">${statusText}</span>
+                ${cancelBtnHtml}
+              </span>
+            </div>
+            <div class="interp-queue-bar">
+              <div class="interp-queue-bar-fill${isRife ? ' is-rife' : ''}${barCls}" style="width:${pct}%"></div>
+            </div>
+          </div>`;
+        })
+        .join('');
+    }
+    if (el.interpQueueList._lastHtml !== html) {
+      el.interpQueueList._lastHtml = html;
+      el.interpQueueList.innerHTML = html;
+    }
   }
 
   function toggleInterpQueuePopover() {
@@ -3453,16 +3533,138 @@
     closeTransitionPopover();
     closeFxMenuPopover();
     closeTextMenuPopover();
+    closeA0MenuPopover();
     closeScale2kQueuePopover();
     closeVidMenuPopover();
+    closeSourceContextMenu();
     state.interpQueueOpen = true;
     renderInterpQueuePopover();
     el.interpQueuePopover.classList.remove('hidden');
     const r = el.interpStatusBadge.getBoundingClientRect();
-    const popW = el.interpQueuePopover.offsetWidth || 310;
+    const popW = el.interpQueuePopover.offsetWidth || 348;
     const left = Math.max(8, Math.min(window.innerWidth - popW - 8, r.left));
     el.interpQueuePopover.style.left = `${left}px`;
     el.interpQueuePopover.style.top = `${Math.round(r.bottom + 6)}px`;
+  }
+
+  async function cancelSingleInterpJob(jobId, sourceId, engine) {
+    if (!state.project || !jobId) return;
+    const projectId = state.project.id;
+    const eng = engine === 'rife' ? 'rife' : 'ffmpeg';
+    const stateKey = getInterpJobKey(sourceId, eng);
+    const existing = state.activeInterpolations.get(stateKey);
+    const wasRunning = existing && existing.jobId === jobId && existing.status === 'running';
+    const src = getSourceById(sourceId);
+    const clipName = src?.name || existing?.sourceName || sourceId || 'clip';
+    cancelledInterpJobIds.add(jobId);
+    try {
+      const res = await apiJson(
+        `/api/projects/${encodeURIComponent(projectId)}/interpolate/${encodeURIComponent(jobId)}/cancel`,
+        { method: 'POST' }
+      );
+      const jobObj = res?.job
+        ? {
+            jobId: res.job.id || jobId,
+            sourceId: res.job.sourceId || sourceId,
+            sourceName: res.job.sourceName || clipName,
+            engine: res.job.engine === 'rife' ? 'rife' : eng,
+            status: res.job.status || 'cancelled',
+            percent: res.job.percent || 0,
+          }
+        : {
+            jobId,
+            sourceId,
+            sourceName: clipName,
+            engine: eng,
+            status: 'cancelled',
+            percent: existing?.percent || 0,
+          };
+      recordInterpHistory(jobObj);
+      const cur = state.activeInterpolations.get(stateKey);
+      if (cur && cur.jobId === jobId) {
+        state.activeInterpolations.delete(stateKey);
+      }
+      syncProjectFpsUI();
+      renderSourcesList();
+      renderAllTimelineClips();
+      showToast(
+        wasRunning
+          ? `Cancelled 48 fps conversion for "${clipName}".`
+          : `Removed "${clipName}" from 48 fps queue.`,
+        'info'
+      );
+    } catch (err) {
+      cancelledInterpJobIds.delete(jobId);
+      showToast(err.message || 'Failed to cancel 48 fps job.', 'error');
+    }
+  }
+
+  async function cancelInterpQueueBatch(scope) {
+    if (!state.project || state.interpBatchCancelling) return;
+    if (scope !== 'queued' && scope !== 'all') return;
+    const projectId = state.project.id;
+    const localTargets = Array.from(state.activeInterpolations.values()).filter((j) => {
+      if (!j) return false;
+      return scope === 'queued' ? j.status === 'queued' : j.status === 'queued' || j.status === 'running';
+    });
+    if (localTargets.length === 0) return;
+
+    state.interpBatchCancelling = true;
+    for (const j of localTargets) cancelledInterpJobIds.add(j.jobId);
+    if (state.interpQueueOpen) renderInterpQueuePopover();
+    try {
+      const res = await apiJson(
+        `/api/projects/${encodeURIComponent(projectId)}/interpolate/cancel`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope }),
+        }
+      );
+      const cancelledJobs =
+        Array.isArray(res?.cancelledJobs) && res.cancelledJobs.length > 0
+          ? res.cancelledJobs
+          : localTargets.map((j) => ({ ...j, id: j.jobId, status: 'cancelled' }));
+      for (const j of cancelledJobs) {
+        if (!j) continue;
+        const jid = j.id || j.jobId;
+        if (!jid) continue;
+        const jEng = j.engine === 'rife' ? 'rife' : 'ffmpeg';
+        const jKey = getInterpJobKey(j.sourceId, jEng);
+        cancelledInterpJobIds.add(jid);
+        recordInterpHistory({
+          jobId: jid,
+          sourceId: j.sourceId,
+          sourceName: j.sourceName || getSourceById(j.sourceId)?.name || '',
+          engine: jEng,
+          status: 'cancelled',
+          percent: j.percent || 0,
+        });
+        const cur = state.activeInterpolations.get(jKey);
+        if (cur && cur.jobId === jid) {
+          state.activeInterpolations.delete(jKey);
+        }
+      }
+      const count = typeof res?.cancelledCount === 'number' ? res.cancelledCount : cancelledJobs.length;
+      if (count > 0) {
+        if (scope === 'queued') {
+          showToast(
+            `Cleared ${count} queued 48 fps job${count === 1 ? '' : 's'} — finishing current clip.`,
+            'info'
+          );
+        } else {
+          showToast(`Cancelled all ${count} 48 fps job${count === 1 ? '' : 's'}.`, 'info');
+        }
+      }
+    } catch (err) {
+      for (const j of localTargets) cancelledInterpJobIds.delete(j.jobId);
+      showToast(err.message || 'Failed to update 48 fps conversion queue.', 'error');
+    } finally {
+      state.interpBatchCancelling = false;
+      syncProjectFpsUI();
+      renderSourcesList();
+      renderAllTimelineClips();
+    }
   }
 
   function computeBatchAveragePercent(activeJobs, completedCount = 0) {
@@ -3506,16 +3708,17 @@
         state.interpBatchCompletedCount = 0;
       } else {
         const running = jobs.find((j) => j.status === 'running') || jobs[0];
+        const queuedCount = jobs.filter((j) => j.status === 'queued').length;
         const done = state.interpBatchCompletedCount || 0;
         const totalBatch = jobs.length + done;
         const pct = computeBatchAveragePercent(jobs, done);
-        el.interpStatusText.textContent = jobs.length > 1 ? `48 fp ${pct}% (${jobs.length})` : `48 fp ${pct}%`;
+        el.interpStatusText.textContent = totalBatch > 1 ? `48 fp ${pct}% (${totalBatch})` : `48 fp ${pct}%`;
         el.interpStatusBadge.classList.toggle('is-rife', running.engine === 'rife');
         el.interpStatusBadge.classList.remove('hidden');
         el.interpStatusBadge.title =
           totalBatch > 1
-            ? `${jobs.length} active in 48 fps queue • ${pct}% avg (${done}/${totalBatch} done) — click to view progress`
-            : 'Click to view 48 fps conversion queue';
+            ? `${jobs.length} active in 48 fps queue • ${pct}% avg (${done}/${totalBatch} done)${queuedCount > 0 ? ` • ${queuedCount} queued` : ''} — click to manage queue`
+            : 'Click to manage 48 fps conversion queue';
         if (state.interpQueueOpen) renderInterpQueuePopover();
       }
     }
@@ -3546,6 +3749,7 @@
   }
 
   const activeInterpPollers = new Map();
+  const cancelledInterpJobIds = new Set();
   const activeReversePollers = new Map();
 
   function getClipReverseTargetSpec(clip) {
@@ -3612,8 +3816,10 @@
       state.reverseBatchCompletedCount = 0;
       return;
     }
-    const pct = computeBatchAveragePercent(jobs, state.reverseBatchCompletedCount);
-    el.reverseStatusText.textContent = jobs.length > 1 ? `Reversing (${jobs.length}) ${pct}%` : `Reversing ${pct}%`;
+    const done = state.reverseBatchCompletedCount || 0;
+    const totalBatch = jobs.length + done;
+    const pct = computeBatchAveragePercent(jobs, done);
+    el.reverseStatusText.textContent = totalBatch > 1 ? `Reversing ${pct}% (${totalBatch})` : `Reversing ${pct}%`;
     el.reverseStatusBadge.classList.remove('hidden');
   }
 
@@ -3784,10 +3990,13 @@
     if (!initialJob || !initialJob.id || !initialJob.sourceId) return;
     const eng = initialJob.engine === 'rife' ? 'rife' : 'ffmpeg';
     const stateKey = getInterpJobKey(initialJob.sourceId, eng);
-    const jobKey = `${projectId}::${initialJob.sourceId}::${eng}`;
+    const pollKey = initialJob.id;
+    const initialSourceName = initialJob.sourceName || getSourceById(initialJob.sourceId)?.name || '';
+    const initialCreatedAt = initialJob.createdAt || new Date().toISOString();
 
     if (initialJob.status === 'completed') {
-      state.activeInterpolations.delete(stateKey);
+      const cur = state.activeInterpolations.get(stateKey);
+      if (cur && cur.jobId === initialJob.id) state.activeInterpolations.delete(stateKey);
       if (initialJob.source) applyCompletedInterpSource(projectId, initialJob.source);
       syncProjectFpsUI();
       return;
@@ -3796,6 +4005,8 @@
     state.activeInterpolations.set(stateKey, {
       jobId: initialJob.id,
       sourceId: initialJob.sourceId,
+      sourceName: initialSourceName,
+      createdAt: initialCreatedAt,
       status: initialJob.status || 'queued',
       percent: initialJob.percent || 0,
       engine: eng,
@@ -3804,7 +4015,7 @@
     renderSourcesList();
     renderAllTimelineClips();
 
-    if (activeInterpPollers.has(jobKey)) return;
+    if (activeInterpPollers.has(pollKey)) return;
     const pollerPromise = (async () => {
       try {
         const deadline = Date.now() + 30 * 60 * 1000;
@@ -3816,14 +4027,26 @@
           if (!j) return;
           const jEng = j.engine === 'rife' ? 'rife' : 'ffmpeg';
           const jKey = getInterpJobKey(j.sourceId, jEng);
+          const jSourceName = j.sourceName || j.source?.name || initialSourceName || getSourceById(j.sourceId)?.name || '';
+          const jCreatedAt = j.createdAt || initialCreatedAt;
+
+          if (cancelledInterpJobIds.has(initialJob.id) && (j.status === 'queued' || j.status === 'running')) {
+            const cur = state.activeInterpolations.get(jKey);
+            if (!cur || cur.jobId !== initialJob.id) return;
+            continue;
+          }
 
           if (j.status === 'completed') {
-            if (state.activeInterpolations.delete(jKey) && !j.skippedNative) {
-              state.interpBatchCompletedCount += 1;
+            const cur = state.activeInterpolations.get(jKey);
+            if (cur && cur.jobId === initialJob.id) {
+              if (state.activeInterpolations.delete(jKey) && !j.skippedNative) {
+                state.interpBatchCompletedCount += 1;
+              }
             }
-            state.recentInterpHistory.set(jKey, {
+            recordInterpHistory({
+              jobId: j.id,
               sourceId: j.sourceId,
-              sourceName: j.source?.name || '',
+              sourceName: jSourceName,
               engine: jEng,
               status: 'completed',
               percent: 100,
@@ -3831,46 +4054,64 @@
             if (j.source) applyCompletedInterpSource(projectId, j.source);
             syncProjectFpsUI();
             if (!quiet && !j.skippedNative) {
-              const name = j.source?.name || 'clip';
+              const name = j.source?.name || jSourceName || 'clip';
               showToast(`48 fps ready (${jEng === 'rife' ? 'RIFE AI' : 'FFmpeg'}): "${name}"`, 'success');
             }
             return;
           }
-          if (j.status === 'failed') {
-            state.activeInterpolations.delete(jKey);
-            state.recentInterpHistory.set(jKey, {
+          if (j.status === 'failed' || j.status === 'cancelled') {
+            const cancelledViaUi = cancelledInterpJobIds.has(initialJob.id);
+            cancelledInterpJobIds.delete(initialJob.id);
+            recordInterpHistory({
+              jobId: j.id,
               sourceId: j.sourceId,
-              sourceName: getSourceById(j.sourceId)?.name || '',
+              sourceName: jSourceName,
               engine: jEng,
-              status: 'failed',
+              status: j.status,
               percent: j.percent || 0,
             });
+            const cur = state.activeInterpolations.get(jKey);
+            if (cur && cur.jobId === initialJob.id) {
+              state.activeInterpolations.delete(jKey);
+            }
             syncProjectFpsUI();
             renderSourcesList();
             renderAllTimelineClips();
-            showToast(`48 fps interpolation failed: ${j.error || 'Unknown error'}`, 'error');
+            if (j.status === 'failed') {
+              showToast(`48 fps interpolation failed: ${j.error || 'Unknown error'}`, 'error');
+            } else if (!cancelledViaUi) {
+              showToast(`Cancelled 48 fps conversion for "${jSourceName || 'clip'}".`, 'info');
+            }
             return;
           }
-          state.activeInterpolations.set(jKey, {
-            jobId: j.id,
-            sourceId: j.sourceId,
-            status: j.status,
-            percent: j.percent || 0,
-            engine: jEng,
-          });
-          syncProjectFpsUI();
-          renderSourcesList();
+          const cur = state.activeInterpolations.get(jKey);
+          if (!cur || cur.jobId === initialJob.id) {
+            state.activeInterpolations.set(jKey, {
+              jobId: j.id,
+              sourceId: j.sourceId,
+              sourceName: jSourceName,
+              createdAt: jCreatedAt,
+              status: j.status,
+              percent: j.percent || 0,
+              engine: jEng,
+            });
+            syncProjectFpsUI();
+            renderSourcesList();
+          }
         }
       } catch (err) {
-        state.activeInterpolations.delete(stateKey);
+        const cur = state.activeInterpolations.get(stateKey);
+        if (cur && cur.jobId === initialJob.id) {
+          state.activeInterpolations.delete(stateKey);
+        }
         syncProjectFpsUI();
         renderSourcesList();
         renderAllTimelineClips();
       } finally {
-        activeInterpPollers.delete(jobKey);
+        activeInterpPollers.delete(pollKey);
       }
     })();
-    activeInterpPollers.set(jobKey, pollerPromise);
+    activeInterpPollers.set(pollKey, pollerPromise);
   }
 
   async function ensureSourceInterpolated48(sourceId, engineOverride = null, { quiet = false } = {}) {
@@ -3916,6 +4157,9 @@
     const projectId = state.project.id;
     state.activeInterpolations.clear();
     state.interpBatchCompletedCount = 0;
+    state.recentInterpHistory.clear();
+    cancelledInterpJobIds.clear();
+    state.interpBatchCancelling = false;
     try {
       const data = await apiJson(`/api/projects/${projectId}/interpolate`);
       for (const job of data.jobs || []) {
@@ -4194,6 +4438,9 @@
     state.activeScale2kJobs.clear();
     state.scale2kBatchCompletedCount = 0;
     state.interpBatchCompletedCount = 0;
+    state.recentInterpHistory.clear();
+    cancelledInterpJobIds.clear();
+    state.interpBatchCancelling = false;
     state.recentScale2kHistory.clear();
     cancelledScale2kJobIds.clear();
     state.scale2kBatchCancelling = false;
@@ -15341,7 +15588,7 @@
     const done = state.scale2kBatchCompletedCount || 0;
     const totalBatch = jobs.length + done;
     const pct = computeBatchAveragePercent(jobs, done);
-    el.scale2kStatusText.textContent = jobs.length > 1 ? `2K ${pct}% (${jobs.length})` : `2K ${pct}%`;
+    el.scale2kStatusText.textContent = totalBatch > 1 ? `2K ${pct}% (${totalBatch})` : `2K ${pct}%`;
     el.scale2kStatusBadge.title =
       totalBatch > 1
         ? `${active.mode === 'downscale' ? 'Downscaling' : 'Upscaling'} to 2K (${formatScale2kEngineLabel(active.engine)}) • ${pct}% avg (${done}/${totalBatch} done)${queuedCount > 0 ? ` • ${queuedCount} queued` : ''} — click to manage queue`
@@ -22341,6 +22588,20 @@
     }
     if (el.closeInterpQueueBtn) {
       el.closeInterpQueueBtn.onclick = closeInterpQueuePopover;
+    }
+    if (el.interpQueueList) {
+      el.interpQueueList.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('.interp-queue-cancel-btn') : null;
+        if (!btn) return;
+        e.stopPropagation();
+        cancelSingleInterpJob(btn.dataset.jobId, btn.dataset.sourceId, btn.dataset.engine);
+      });
+    }
+    if (el.interpCleanQueueBtn) {
+      el.interpCleanQueueBtn.onclick = () => cancelInterpQueueBatch('queued');
+    }
+    if (el.interpCancelAllBtn) {
+      el.interpCancelAllBtn.onclick = () => cancelInterpQueueBatch('all');
     }
     if (el.previewStage) {
       el.previewStage.addEventListener('dblclick', (e) => {

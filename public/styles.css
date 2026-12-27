@@ -2628,8 +2628,8 @@ body.is-timeline-panning * {
 .interp-queue-popover {
   position: fixed;
   z-index: 1250;
-  width: 310px;
-  max-height: 320px;
+  width: 348px;
+  max-height: 390px;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: 12px;
@@ -2744,6 +2744,23 @@ body.is-timeline-panning * {
 
 .interp-queue-bar-fill.is-rife {
   background: var(--accent-magenta);
+}
+
+.interp-queue-item.is-cancelled,
+.interp-queue-item.is-failed {
+  opacity: 0.72;
+}
+
+.interp-queue-bar-fill.is-done {
+  background: var(--accent-green);
+}
+
+.interp-queue-bar-fill.is-cancelled {
+  background: var(--text-secondary);
+}
+
+.interp-queue-bar-fill.is-failed {
+  background: var(--accent-red);
 }
 
 .interp-queue-empty {

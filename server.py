@@ -312,6 +312,7 @@ audio_extract_jobs_lock = threading.Lock()
 audio_extract_jobs = {}
 interp_jobs_lock = threading.Lock()
 interp_jobs = {}
+interp_job_runtime = {}
 interp_queue = queue.Queue()
 interp_worker_started = False
 reverse_jobs_lock = threading.Lock()
@@ -7216,6 +7217,10 @@ def _unregister_export_job_proc(job_id, proc=None):
         rt = export_job_runtime.get(job_id)
         if rt is not None and (proc is None or rt.get('proc') is proc):
             rt['proc'] = None
+    with interp_jobs_lock:
+        irt = interp_job_runtime.get(job_id)
+        if irt is not None and (proc is None or irt.get('proc') is proc):
+            irt['proc'] = None
 
 
 def _register_and_check_cancel_proc(job_id, proc, cancel_event):
@@ -7224,8 +7229,13 @@ def _register_and_check_cancel_proc(job_id, proc, cancel_event):
             rt = export_job_runtime.get(job_id)
             if rt is not None:
                 rt['proc'] = proc
+        with interp_jobs_lock:
+            irt = interp_job_runtime.get(job_id)
+            if irt is not None:
+                irt['proc'] = proc
     if cancel_event is not None and cancel_event.is_set():
         _terminate_process_gracefully(proc)
+        _unregister_export_job_proc(job_id, proc)
         raise _ExportCancelledError('Export cancelled by user')
 
 
@@ -10886,9 +10896,11 @@ def _parse_scdet_cut_frames(stderr_text):
     return cuts
 
 
-def _interpolate_video_ffmpeg(src_path, tmp_out_path, info, progress_cb=None):
+def _interpolate_video_ffmpeg(src_path, tmp_out_path, info, progress_cb=None, cancel_event=None, job_id=None):
     if not ffmpeg_path:
         raise RuntimeError(FFMPEG_MISSING_MSG)
+    if cancel_event is not None and cancel_event.is_set():
+        raise _ExportCancelledError('48 fps interpolation cancelled by user')
     args = [
         ffmpeg_path, '-y', '-hide_banner',
         '-i', src_path,
@@ -10913,28 +10925,36 @@ def _interpolate_video_ffmpeg(src_path, tmp_out_path, info, progress_cb=None):
         stderr=subprocess.PIPE,
     **_win_popen_kwargs()
     )
+    _register_and_check_cancel_proc(job_id, proc, cancel_event)
     stderr_tail = ''
     carry = ''
     dur_sec = max(0.05, float(info.get('durationSec') or 1.0))
-    while True:
-        chunk = proc.stderr.read(4096)
-        if not chunk:
-            break
-        text = chunk.decode('utf-8', errors='replace')
-        stderr_tail = (stderr_tail + text)[-4000:]
-        combined = carry + text
-        lines = re.split(r'\r\n|\r|\n', combined)
-        carry = lines.pop() if lines else ''
-        if progress_cb:
-            for line in lines:
-                t = parse_ffmpeg_time_to_seconds(line)
-                if t is not None:
-                    progress_cb(min(99, max(1, js_round((t / dur_sec) * 100.0))))
-    if carry and progress_cb:
-        t = parse_ffmpeg_time_to_seconds(carry)
-        if t is not None:
-            progress_cb(min(99, max(1, js_round((t / dur_sec) * 100.0))))
-    code = proc.wait()
+    try:
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            chunk = proc.stderr.read(4096)
+            if not chunk:
+                break
+            text = chunk.decode('utf-8', errors='replace')
+            stderr_tail = (stderr_tail + text)[-4000:]
+            combined = carry + text
+            lines = re.split(r'\r\n|\r|\n', combined)
+            carry = lines.pop() if lines else ''
+            if progress_cb:
+                for line in lines:
+                    t = parse_ffmpeg_time_to_seconds(line)
+                    if t is not None:
+                        progress_cb(min(99, max(1, js_round((t / dur_sec) * 100.0))))
+        if carry and progress_cb:
+            t = parse_ffmpeg_time_to_seconds(carry)
+            if t is not None:
+                progress_cb(min(99, max(1, js_round((t / dur_sec) * 100.0))))
+        code = proc.wait()
+    finally:
+        _unregister_export_job_proc(job_id, proc)
+    if cancel_event is not None and cancel_event.is_set():
+        raise _ExportCancelledError('48 fps interpolation cancelled by user')
     if code != 0 or not os.path.isfile(tmp_out_path) or os.path.getsize(tmp_out_path) == 0:
         raise RuntimeError(stderr_tail.strip() or 'FFmpeg 48fps interpolation exited with code {}'.format(code))
 
@@ -11158,7 +11178,9 @@ def _run_source_48_generation(paths_obj, proj_id, source_id, engine, progress_cb
                     src_path, tmp_out, info, progress_cb=progress_cb, cancel_event=cancel_event, job_id=job_id
                 )
             else:
-                _interpolate_video_ffmpeg(src_path, tmp_out, info, progress_cb=progress_cb)
+                _interpolate_video_ffmpeg(
+                    src_path, tmp_out, info, progress_cb=progress_cb, cancel_event=cancel_event, job_id=job_id
+                )
             if cancel_event is not None and cancel_event.is_set():
                 raise _ExportCancelledError('Export cancelled by user')
             safe_replace(tmp_out, cache_path)
@@ -11207,10 +11229,18 @@ def _run_source_48_generation(paths_obj, proj_id, source_id, engine, progress_cb
 def _interp_worker_loop():
     while True:
         job_id = interp_queue.get()
+        cancel_ev = None
         try:
             with interp_jobs_lock:
                 job = interp_jobs.get(job_id)
-                if not job or job.get('status') in ('completed', 'failed'):
+                if not job or job.get('status') in ('completed', 'failed', 'cancelled'):
+                    continue
+                rt = interp_job_runtime.get(job_id)
+                cancel_ev = rt['cancelEvent'] if rt is not None else None
+                if cancel_ev is not None and cancel_ev.is_set():
+                    job['status'] = 'cancelled'
+                    job['error'] = None
+                    job['completedAt'] = job.get('completedAt') or iso_now()
                     continue
                 job['status'] = 'running'
                 job['startedAt'] = iso_now()
@@ -11226,26 +11256,43 @@ def _interp_worker_loop():
             def on_progress(pct):
                 with interp_jobs_lock:
                     j = interp_jobs.get(job_id)
-                    if j is not None:
+                    if j is not None and j.get('status') == 'running':
                         j['percent'] = max(j.get('percent', 0), min(99, int(pct)))
 
-            res = _run_source_48_generation(paths_obj, proj_id, source_id, engine, progress_cb=on_progress)
+            res = _run_source_48_generation(
+                paths_obj, proj_id, source_id, engine,
+                progress_cb=on_progress, cancel_event=cancel_ev, job_id=job_id
+            )
             with interp_jobs_lock:
                 j = interp_jobs.get(job_id)
-                if j is not None:
+                if j is not None and j.get('status') != 'cancelled':
                     j['status'] = 'completed'
                     j['percent'] = 100
                     j['reused'] = bool(res.get('reused'))
                     j['skippedNative'] = bool(res.get('skippedNative'))
                     j['source'] = res.get('source')
                     j['completedAt'] = iso_now()
+        except _ExportCancelledError:
+            with interp_jobs_lock:
+                j = interp_jobs.get(job_id)
+                if j is not None:
+                    j['status'] = 'cancelled'
+                    j['error'] = None
+                    j['completedAt'] = j.get('completedAt') or iso_now()
         except Exception as exc:
             with interp_jobs_lock:
                 j = interp_jobs.get(job_id)
                 if j is not None:
-                    j['status'] = 'failed'
-                    j['error'] = str(exc) or '48 fps interpolation failed'
+                    if (cancel_ev is not None and cancel_ev.is_set()) or j.get('status') == 'cancelled':
+                        j['status'] = 'cancelled'
+                        j['error'] = None
+                        j['completedAt'] = j.get('completedAt') or iso_now()
+                    else:
+                        j['status'] = 'failed'
+                        j['error'] = str(exc) or '48 fps interpolation failed'
         finally:
+            with interp_jobs_lock:
+                interp_job_runtime.pop(job_id, None)
             interp_queue.task_done()
 
 
@@ -11260,6 +11307,7 @@ def _ensure_interp_worker_started():
 def _enqueue_source_interpolation(paths_obj, source, engine):
     proj_id = paths_obj['id']
     source_id = source.get('id')
+    source_name = source.get('name') or ''
     eng = normalize_interpolation_engine(engine)
     variant_id = get_source_active_version_id(source)
 
@@ -11269,6 +11317,7 @@ def _enqueue_source_interpolation(paths_obj, source, engine):
             'id': job_id,
             'projectId': proj_id,
             'sourceId': source_id,
+            'sourceName': source_name,
             'variantId': variant_id,
             'engine': eng,
             'targetFps': 48,
@@ -11294,6 +11343,7 @@ def _enqueue_source_interpolation(paths_obj, source, engine):
             'id': job_id,
             'projectId': proj_id,
             'sourceId': source_id,
+            'sourceName': source_name,
             'variantId': variant_id,
             'engine': eng,
             'targetFps': 48,
@@ -11328,6 +11378,7 @@ def _enqueue_source_interpolation(paths_obj, source, engine):
             'id': job_id,
             'projectId': proj_id,
             'sourceId': source_id,
+            'sourceName': source_name,
             'variantId': variant_id,
             'engine': eng,
             'targetFps': 48,
@@ -11342,6 +11393,7 @@ def _enqueue_source_interpolation(paths_obj, source, engine):
             'completedAt': None,
         }
         interp_jobs[job_id] = job
+        interp_job_runtime[job_id] = {'cancelEvent': threading.Event(), 'proc': None}
         interp_queue.put(job_id)
         return copy.deepcopy(job), True
 
@@ -12944,6 +12996,8 @@ RE_PROJECT_INTERPOLATE = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/int
 RE_PROJECT_INTERPOLATE_IN_USE = re.compile(r'^/api/projects/([^/]+)/interpolate-in-use$')
 RE_PROJECT_INTERPOLATE_LIST = re.compile(r'^/api/projects/([^/]+)/interpolate$')
 RE_PROJECT_INTERPOLATE_JOB = re.compile(r'^/api/projects/([^/]+)/interpolate/([^/]+)$')
+RE_PROJECT_INTERPOLATE_CANCEL_BATCH = re.compile(r'^/api/projects/([^/]+)/interpolate/cancel$')
+RE_PROJECT_INTERPOLATE_CANCEL = re.compile(r'^/api/projects/([^/]+)/interpolate/([^/]+)/cancel$')
 RE_PROJECT_REVERSE = re.compile(r'^/api/projects/([^/]+)/sources/([^/]+)/reverse$')
 RE_PROJECT_REVERSE_LIST = re.compile(r'^/api/projects/([^/]+)/reverse$')
 RE_PROJECT_REVERSE_JOB = re.compile(r'^/api/projects/([^/]+)/reverse/([^/]+)$')
@@ -13881,6 +13935,17 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         m = RE_PROJECT_SCALE2K.match(req_path)
         if m:
             return self._handle_scale2k_source(
+                urllib.parse.unquote(m.group(1)),
+                urllib.parse.unquote(m.group(2)),
+            )
+
+        m = RE_PROJECT_INTERPOLATE_CANCEL_BATCH.match(req_path)
+        if m:
+            return self._handle_cancel_interp_batch(urllib.parse.unquote(m.group(1)))
+
+        m = RE_PROJECT_INTERPOLATE_CANCEL.match(req_path)
+        if m:
+            return self._handle_cancel_interp(
                 urllib.parse.unquote(m.group(1)),
                 urllib.parse.unquote(m.group(2)),
             )
@@ -18050,6 +18115,76 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             return self.send_json(202 if queued else 200, {'job': job})
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)})
+
+    def _handle_cancel_interp(self, proj_id, job_id):
+        self._drain_request_body()
+        proc_to_stop = None
+        with interp_jobs_lock:
+            job = interp_jobs.get(job_id)
+            if not job or job.get('projectId') != proj_id:
+                return self.send_json(404, {'error': '48 fps interpolation job not found'})
+            if job.get('status') not in ('queued', 'running'):
+                return self.send_json(200, {'ok': True, 'job': copy.deepcopy(job)})
+            rt = interp_job_runtime.get(job_id)
+            if rt is not None:
+                rt['cancelEvent'].set()
+                proc_to_stop = rt.get('proc')
+            job['status'] = 'cancelled'
+            job['completedAt'] = iso_now()
+            job['error'] = None
+            snap = copy.deepcopy(job)
+        if proc_to_stop is not None:
+            _terminate_process_gracefully(proc_to_stop)
+        return self.send_json(200, {'ok': True, 'job': snap})
+
+    def _handle_cancel_interp_batch(self, proj_id):
+        paths_obj = get_project_paths(proj_id)
+        if not paths_obj:
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Invalid project id'})
+        try:
+            body = self.read_json_body()
+            if not isinstance(body, dict):
+                body = {}
+        except Exception:
+            body = {}
+        scope = str(body.get('scope') or 'all').strip().lower()
+        if scope not in ('queued', 'all'):
+            return self.send_json(400, {'error': 'scope must be "queued" or "all"'})
+        target_statuses = ('queued',) if scope == 'queued' else ('queued', 'running')
+        procs_to_stop = []
+        cancelled_ids = []
+        cancelled_jobs = []
+        now_ts = iso_now()
+        with interp_jobs_lock:
+            for jid, job in interp_jobs.items():
+                if job.get('projectId') != proj_id or job.get('status') not in target_statuses:
+                    continue
+                rt = interp_job_runtime.get(jid)
+                if rt is not None:
+                    rt['cancelEvent'].set()
+                    proc = rt.get('proc')
+                    if proc is not None:
+                        procs_to_stop.append(proc)
+                job['status'] = 'cancelled'
+                job['completedAt'] = now_ts
+                job['error'] = None
+                cancelled_ids.append(jid)
+                cancelled_jobs.append(copy.deepcopy(job))
+            remaining_active = sum(
+                1 for job in interp_jobs.values()
+                if job.get('projectId') == proj_id and job.get('status') in ('queued', 'running')
+            )
+        for proc in procs_to_stop:
+            _terminate_process_gracefully(proc)
+        return self.send_json(200, {
+            'ok': True,
+            'scope': scope,
+            'cancelledIds': cancelled_ids,
+            'cancelledCount': len(cancelled_ids),
+            'cancelledJobs': cancelled_jobs,
+            'remainingActive': remaining_active,
+        })
 
     def _handle_interpolate_in_use(self, proj_id):
         if not ffmpeg_path:
