@@ -12,7 +12,7 @@
     rel="stylesheet"
   />
   <link rel="preload" as="font" type="font/woff2" href="/fonts/material-symbols-rounded.woff2?v=20261222f" crossorigin />
-  <link rel="stylesheet" href="/styles.css?v=20261227f" />
+  <link rel="stylesheet" href="/styles.css?v=20261227g" />
 </head>
 <body>
   <!-- Startup Loading Splash (#8) -->
@@ -40,7 +40,7 @@
           <img id="brandLogoImg" src="/LOGO_B.png?v=20261224a" alt="gCut-W" class="brand-logo" />
         </span>
         <span class="brand-title">gCut-W</span>
-        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.23.0</button>
+        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.24.0</button>
       </div>
       <div class="project-pill">
         <span id="activeProjectName" class="project-name-label">Loading...</span>
@@ -51,6 +51,19 @@
         <button id="projectsBtn" class="btn btn-tonal btn-sm" title="Switch or manage projects">
           <span class="material-symbols-rounded">folder_open</span>
           <span>Projects</span>
+        </button>
+        <button id="shortsNavBtn" type="button" class="btn btn-tonal btn-sm shorts-nav-btn" title="Open or create 9:16 Shorts sub-projects">
+          <span id="shortsNavIcon" class="material-symbols-rounded">smartphone</span>
+          <span id="shortsNavLabel">Shorts</span>
+        </button>
+        <button id="shortRecoverMainBtn" type="button" class="btn btn-outlined btn-sm short-recover-btn hidden" title="Recover timeline from Main Project (cancels all Short changes)">
+          <span class="material-symbols-rounded">history</span>
+          <span>Recover</span>
+        </button>
+        <span id="shortDurationPill" class="short-duration-pill is-ok hidden" title="Short duration vs 60s target (YouTube Shorts max 3:00)">0:00 / 1:00</span>
+        <button id="shortSafeZoneBtn" type="button" class="btn btn-outlined btn-sm short-safezone-btn hidden" title="Toggle YouTube Shorts / TikTok / Reels safe-zone guide overlay">
+          <span class="material-symbols-rounded">grid_on</span>
+          <span>Safe Zone</span>
         </button>
       </div>
       <div id="saveStatusBadge" class="save-badge saved" data-tooltip="Saved — Auto-saves 2s after edits" aria-label="Saved — Auto-saves 2s after edits" tabindex="0">
@@ -211,6 +224,8 @@
             <div id="previewFullscreenContainer" class="preview-fullscreen-container">
               <div id="previewStage" class="preview-stage">
                 <div id="previewVideoLayer" class="preview-video-layer">
+                  <div id="shortBgSolid" class="short-bg-solid hidden"></div>
+                  <canvas id="shortBgBlurCanvas" class="short-bg-blur-canvas hidden" width="180" height="320"></canvas>
                   <video id="videoPlayerA" class="stage-video active" playsinline preload="auto"></video>
                   <video id="videoPlayerB" class="stage-video" playsinline preload="auto"></video>
                   <img id="imagePlayerA" class="stage-video stage-image" alt="" draggable="false" />
@@ -228,6 +243,11 @@
                   <div class="text-guide-v"></div>
                   <div class="text-guide-h"></div>
                   <div id="previewTextSelectionBox" class="text-selection-box hidden"></div>
+                </div>
+                <div id="previewShortSafeZone" class="preview-short-safe-zone hidden" aria-hidden="true">
+                  <div class="sz-top"><span>Shorts Top Bar</span></div>
+                  <div class="sz-right"><span>UI Icons</span></div>
+                  <div class="sz-bottom"><span>Caption / Title Safe Area</span></div>
                 </div>
                 <div id="previewTransitionOverlay" class="preview-transition-overlay"></div>
                 <div id="previewEmptyOverlay" class="preview-empty">
@@ -289,6 +309,122 @@
               </div>
             </div>
           </div>
+
+          <!-- 9:16 Shorts Per-Clip Framing Panel (visible only inside Short sub-projects) -->
+          <aside id="shortFramingPanel" class="short-framing-panel hidden" aria-label="9:16 Shorts Framing">
+            <div class="cg-header">
+              <div class="cg-title-row">
+                <span class="material-symbols-rounded" style="color:var(--accent-magenta)">crop_portrait</span>
+                <span class="cg-title">9:16 Framing</span>
+              </div>
+              <button id="sfResetBtn" type="button" class="btn btn-outlined btn-xs" title="Reset framing for this clip to 9:16 Full Middle" disabled>Reset</button>
+            </div>
+            <div id="sfClipTargetLabel" class="cg-clip-target">No video clip</div>
+
+            <div class="sf-scroll">
+              <div id="sfMiniCropWrap" class="sf-mini-crop-wrap" title="Drag highlight box to pick horizontal area from 16:9 frame">
+                <canvas id="sfMiniCropCanvas" class="sf-mini-crop-canvas" width="320" height="180"></canvas>
+                <div id="sfMiniCropBox" class="sf-mini-crop-box"></div>
+              </div>
+
+              <div class="sf-field">
+                <span class="sf-field-label">Layout Mode</span>
+                <div class="sf-seg-group" role="group" aria-label="9:16 Layout Mode">
+                  <button type="button" class="sf-seg-btn active" data-sf-mode="full_9x16">9:16 Full</button>
+                  <button type="button" class="sf-seg-btn" data-sf-mode="square_1x1">1:1 Square</button>
+                  <button type="button" class="sf-seg-btn" data-sf-mode="fit_16x9">16:9 Fit</button>
+                </div>
+              </div>
+
+              <div id="sfPositionGroup" class="sf-field hidden">
+                <span class="sf-field-label">Vertical Position</span>
+                <div class="sf-seg-group" role="group" aria-label="Vertical Position">
+                  <button type="button" class="sf-seg-btn" data-sf-pos="top">Top</button>
+                  <button type="button" class="sf-seg-btn active" data-sf-pos="middle">Middle</button>
+                  <button type="button" class="sf-seg-btn" data-sf-pos="bottom">Bottom</button>
+                </div>
+              </div>
+
+              <div id="sfCropXGroup" class="sf-field">
+                <div class="sf-label-row">
+                  <span class="sf-field-label">Horizontal Area</span>
+                  <div class="sf-quick-x">
+                    <button type="button" class="sf-mini-btn" data-sf-quick-x="0" title="Left">L</button>
+                    <button type="button" class="sf-mini-btn" data-sf-quick-x="50" title="Middle">Mid</button>
+                    <button type="button" class="sf-mini-btn" data-sf-quick-x="100" title="Right">R</button>
+                  </div>
+                </div>
+                <div class="sf-slider-row">
+                  <span class="sf-slider-key">Start X</span>
+                  <input id="sfCropXSlider" type="range" min="0" max="100" step="0.5" value="50" />
+                  <span id="sfCropXVal" class="sf-val">50%</span>
+                </div>
+                <label class="sf-check-row">
+                  <input id="sfSmoothPanCb" type="checkbox" />
+                  <span>Smooth pan to End X</span>
+                </label>
+                <div id="sfEndCropXRow" class="sf-slider-row hidden">
+                  <span class="sf-slider-key">End X</span>
+                  <input id="sfEndCropXSlider" type="range" min="0" max="100" step="0.5" value="50" />
+                  <span id="sfEndCropXVal" class="sf-val">50%</span>
+                </div>
+              </div>
+
+              <div id="sfZoomGroup" class="sf-field">
+                <span class="sf-field-label">Zoom &amp; Vertical Shift</span>
+                <div class="sf-slider-row">
+                  <span class="sf-slider-key">Zoom</span>
+                  <input id="sfZoomSlider" type="range" min="100" max="200" step="1" value="100" />
+                  <span id="sfZoomVal" class="sf-val">100%</span>
+                </div>
+                <div class="sf-slider-row">
+                  <span class="sf-slider-key">Offset Y</span>
+                  <input id="sfOffsetYSlider" type="range" min="-100" max="100" step="1" value="0" />
+                  <span id="sfOffsetYVal" class="sf-val">0</span>
+                </div>
+              </div>
+
+              <div id="sfBgGroup" class="sf-field hidden">
+                <span class="sf-field-label">Remaining Space</span>
+                <div class="sf-seg-group" role="group" aria-label="Background Fill">
+                  <button type="button" class="sf-seg-btn active" data-sf-bg="blur">Blurred Video</button>
+                  <button type="button" class="sf-seg-btn" data-sf-bg="solid">Solid Color</button>
+                </div>
+                <div id="sfSolidControls" class="sf-solid-controls hidden">
+                  <input id="sfBgColorInput" type="color" value="#000000" title="Background solid color" />
+                  <div class="sf-color-swatches">
+                    <button type="button" class="sf-swatch" data-sf-color="#000000" style="background:#000000" title="Black"></button>
+                    <button type="button" class="sf-swatch" data-sf-color="#111318" style="background:#111318" title="Charcoal"></button>
+                    <button type="button" class="sf-swatch" data-sf-color="#1b263b" style="background:#1b263b" title="Navy"></button>
+                    <button type="button" class="sf-swatch" data-sf-color="#ffffff" style="background:#ffffff" title="White"></button>
+                  </div>
+                </div>
+                <div id="sfBlurControls" class="sf-blur-controls">
+                  <div class="sf-slider-row">
+                    <span class="sf-slider-key">Blur</span>
+                    <input id="sfBlurSlider" type="range" min="8" max="60" step="1" value="28" />
+                    <span id="sfBlurVal" class="sf-val">28</span>
+                  </div>
+                  <div class="sf-slider-row">
+                    <span class="sf-slider-key">Dim</span>
+                    <input id="sfBgDimSlider" type="range" min="0" max="70" step="1" value="15" />
+                    <span id="sfBgDimVal" class="sf-val">15%</span>
+                  </div>
+                </div>
+                <label class="sf-check-row">
+                  <input id="sfInsetBorderCb" type="checkbox" checked />
+                  <span>Subtle seam border</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="sf-footer">
+              <button id="sfApplyAllBtn" type="button" class="btn btn-tonal btn-sm" style="width:100%;" disabled>
+                <span class="material-symbols-rounded">done_all</span>
+                <span>Apply to All Clips</span>
+              </button>
+            </div>
+          </aside>
 
           <!-- Per-Clip Color Grading Panel -->
           <aside id="colorGradingPanel" class="color-grading-panel" aria-label="Color Grading">
@@ -3143,7 +3279,112 @@
     </div>
   </div>
 
-  <script src="/text-renderer.js?v=20261224a"></script>
-  <script src="/app.js?v=20261227f"></script>
+  <!-- 9:16 Shorts Manager Modal -->
+  <div id="shortsManagerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shortsManagerTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-magenta)">smartphone</span>
+          <h3 id="shortsManagerTitle">9:16 Shorts Sub-Projects</h3>
+        </div>
+        <button id="closeShortsManagerBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body shorts-modal-body">
+        <div class="shorts-create-card">
+          <div class="shorts-create-title">Create New 9:16 Short</div>
+          <p class="shorts-create-sub">Copies timeline only (zero media duplication, zero effect on Main Project). Upscale and 48 fps controls are disabled inside Shorts.</p>
+          <div class="shorts-create-row">
+            <input id="newShortNameInput" type="text" class="input-text" placeholder="Short name (e.g. Hook Cut 1)" maxlength="80" />
+            <button id="createShortBtn" type="button" class="btn btn-primary">
+              <span class="material-symbols-rounded">add</span>
+              <span>Create 9:16 Short</span>
+            </button>
+          </div>
+          <div class="shorts-create-opts">
+            <div class="sf-seg-group" role="group" aria-label="Timeline Copy Scope">
+              <button id="shortScopeFullBtn" type="button" class="sf-seg-btn active" data-short-scope="full">Full Timeline</button>
+              <button id="shortScopeSelectedBtn" type="button" class="sf-seg-btn" data-short-scope="selected" disabled>Selected Clips (0)</button>
+            </div>
+            <label class="sf-check-row">
+              <input id="newShortKeepTextsCb" type="checkbox" />
+              <span>Copy Main text overlays</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="shorts-list-header">
+          <span>Existing Shorts</span>
+          <span id="shortsModalCountPill" class="count-pill">0</span>
+        </div>
+        <div id="shortsManagerList" class="shorts-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="doneShortsManagerBtn" type="button" class="btn btn-outlined">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Short Confirmation Modal (Requires manually typing "Delete") -->
+  <div id="deleteShortModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteShortTitle">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-red)">delete_forever</span>
+          <h3 id="deleteShortTitle">Delete Short Sub-Project</h3>
+        </div>
+        <button id="closeDeleteShortModalBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="deleteShortMessage" class="danger-summary">This permanently deletes this Short sub-project and its exports. Your Main Project and original media files will NOT be touched.</p>
+        <div class="danger-confirm-block">
+          <label for="deleteShortConfirmInput">Type <strong>Delete</strong> to confirm:</label>
+          <input id="deleteShortConfirmInput" type="text" class="input-text danger-confirm-input" placeholder="Type Delete" autocomplete="off" spellcheck="false" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelDeleteShortBtn" type="button" class="btn btn-outlined">Cancel</button>
+        <button id="confirmDeleteShortBtn" type="button" class="btn btn-danger" disabled>
+          <span class="material-symbols-rounded">delete</span>
+          <span>Delete Short</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recover Short from Main Confirmation Modal -->
+  <div id="recoverShortModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="recoverShortTitle">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-amber)">history</span>
+          <h3 id="recoverShortTitle">Recover Timeline from Main Project</h3>
+        </div>
+        <button id="closeRecoverShortModalBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="danger-summary">This will <strong>cancel all edits and framing changes</strong> inside this Short and replace its timeline with the Main Project's current timeline (reset to 9:16 Full Middle).</p>
+        <label class="sf-check-row" style="margin-top:8px;">
+          <input id="recoverShortKeepTextsCb" type="checkbox" />
+          <span>Copy Main text overlays</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelRecoverShortBtn" type="button" class="btn btn-outlined">Cancel</button>
+        <button id="confirmRecoverShortBtn" type="button" class="btn btn-danger">
+          <span class="material-symbols-rounded">history</span>
+          <span>Recover from Main</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/text-renderer.js?v=20261227g"></script>
+  <script src="/app.js?v=20261227g"></script>
 </body>
 </html>

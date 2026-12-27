@@ -552,8 +552,8 @@
     });
   }
 
-  function measureCreditsHeight(clip, width) {
-    const scale = Math.max(0.1, width / 1920);
+  function measureCreditsHeight(clip, width, height) {
+    const scale = Math.max(0.1, Math.min(width, height || width) / 1080);
     const items = parseCreditsLines(clip.text);
     const mainPx = Math.max(8, clip.fontSize * scale);
     const subPx = Math.max(7, clip.subSize * scale);
@@ -645,13 +645,13 @@
     if (!ctx || !rawClip) return null;
     const opts = options || {};
     const clip = normalizeTextClip(rawClip);
-    const scale = Math.max(0.1, width / 1920);
+    const scale = Math.max(0.1, Math.min(width, height || width) / 1080);
     const dur = Math.max(0.05, Number(durationSec) || (clip.durationFrames / 24));
     const t = clamp(Number(localSec) || 0, 0, dur);
 
     // Credits scroll special mode
     if (clip.template === 'credits_scroll') {
-      const m = measureCreditsHeight(clip, width);
+      const m = measureCreditsHeight(clip, width, height);
       if (opts.creditsCanvasMode) {
         ctx.save();
         ctx.globalAlpha = clip.opacity;

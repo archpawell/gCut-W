@@ -1,11 +1,23 @@
 {
-  "version": "1.23.0",
+  "version": "1.24.0",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.24.0",
+      "type": "minor",
+      "date": "2026-12-27",
+      "title": "9:16 Shorts Studio (Isolated Sub-Projects, Framing & Vertical Export)",
+      "changes": [
+        "Added isolated 9:16 Shorts sub-projects stored inside each main project (zero media duplication, zero effect on main project), accessible from the new top-bar 'Shorts' / 'Main' toggle button",
+        "Added Shorts Manager modal to create Shorts from Full Timeline or Selected Clips (with optional Copy Main Text Overlays), open, rename, duplicate, and delete (requiring manually typing 'Delete', enforced both in UI and via X-gCut-Confirm-Delete header), plus 'Recover from Main' to reset all Short edits back to the Main timeline",
+        "Added per-clip 9:16 Framing panel with interactive 16:9 mini-frame cropper, direct preview drag-to-pan, 9:16 Full (zoom, Y shift, smooth Start X -> End X pan), 1:1 Square, and 16:9 Fit modes with Top/Middle/Bottom positioning, Solid Color or Blurred Source Video fill (blur strength, dim, seam border), and 'Apply to All Clips'",
+        "Added Shorts Safe-Zone preview overlay, live duration badge (0:00 / 1:00), vertical export resolutions (1080x1920, 720x1280, 1440x2560), adaptive vertical text scaling, Main source deletion/clean guards, and Projects Hub Shorts count badges while disabling 2K upscale/48 fps/AI Morph controls inside Shorts"
+      ]
+    },
     {
       "version": "1.23.0",
       "type": "minor",

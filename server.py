@@ -190,7 +190,15 @@ ALLOWED_VIDEO_FILTERS = {
     'shake', 'halo', 'chromatic', 'vhs', 'retro_dv', 'film_grain',
     'vignette', 'blur', 'blur_io', 'light_leak', 'film_dust', 'strobe',
 }
-ALLOWED_EXPORT_RESOLUTIONS = {'1920x1080', '1280x720', '2560x1440', '3840x2160'}
+ALLOWED_EXPORT_RESOLUTIONS = {
+    '1920x1080', '1280x720', '2560x1440', '3840x2160',
+    '1080x1920', '720x1280', '1440x2560',
+}
+SHORT_ID_SEP = '__s__'
+ALLOWED_SHORT_MODES = ('full_9x16', 'square_1x1', 'fit_16x9')
+ALLOWED_SHORT_POSITIONS = ('top', 'middle', 'bottom')
+ALLOWED_SHORT_BG_TYPES = ('solid', 'blur')
+VERTICAL_EXPORT_RESOLUTIONS = ('1080x1920', '720x1280', '1440x2560')
 ALLOWED_AUDIO_BITRATES = {'128k', '192k', '256k', '320k'}
 ALLOWED_TARGET_FPS = {24, 48}
 ALLOWED_INTERP_ENGINES = {'ffmpeg', 'rife'}
@@ -3588,25 +3596,73 @@ def generate_project_id():
     return 'proj_' + to_base36(ms) + '_' + secrets.token_hex(3)
 
 
+def generate_short_key():
+    ms = int(time.time() * 1000)
+    return 'sh_' + to_base36(ms) + '_' + secrets.token_hex(3)
+
+
 def sanitize_filename_component(name):
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name or '')
 
 
-def sanitize_project_id(project_id):
+def parse_short_project_id(project_id):
+    if not project_id or not isinstance(project_id, str) or SHORT_ID_SEP not in project_id:
+        return None
+    parts = project_id.split(SHORT_ID_SEP)
+    if len(parts) != 2:
+        return None
+    parent_id, short_key = parts[0], parts[1]
+    if not re.match(r'^[a-zA-Z0-9_-]{3,64}$', parent_id) or SHORT_ID_SEP in parent_id:
+        return None
+    if not re.match(r'^[a-zA-Z0-9_-]{3,40}$', short_key) or SHORT_ID_SEP in short_key:
+        return None
+    return parent_id, short_key
+
+
+def sanitize_project_id(project_id, allow_short=True):
     if not project_id or not isinstance(project_id, str):
         return None
+    if SHORT_ID_SEP in project_id:
+        if not allow_short:
+            return None
+        parsed = parse_short_project_id(project_id)
+        return '{}{}{}'.format(parsed[0], SHORT_ID_SEP, parsed[1]) if parsed else None
     if not re.match(r'^[a-zA-Z0-9_-]{3,64}$', project_id):
         return None
     return project_id
 
 
 def get_project_paths(project_id):
-    safe_id = sanitize_project_id(project_id)
+    safe_id = sanitize_project_id(project_id, allow_short=True)
     if not safe_id:
         return None
+    parsed_short = parse_short_project_id(safe_id)
+    if parsed_short:
+        parent_id, short_key = parsed_short
+        parent_root = os.path.join(PROJECTS_ROOT, parent_id)
+        short_root = os.path.join(parent_root, 'shorts', short_key)
+        return {
+            'id': safe_id,
+            'isShort': True,
+            'parentId': parent_id,
+            'shortKey': short_key,
+            'parentRoot': parent_root,
+            'root': short_root,
+            'jsonFile': os.path.join(short_root, 'project.json'),
+            'sourcesDir': os.path.join(parent_root, 'sources'),
+            'cacheDir': os.path.join(parent_root, 'cache'),
+            'exportChunksDir': os.path.join(short_root, 'cache', 'export_chunks'),
+            'textAssetsDir': os.path.join(short_root, 'cache', 'text_assets'),
+            'exportsDir': os.path.join(short_root, 'exports'),
+        }
     root = os.path.join(PROJECTS_ROOT, safe_id)
     return {
         'id': safe_id,
+        'isShort': False,
+        'parentId': None,
+        'shortKey': None,
+        'parentRoot': None,
+        'shortsDir': os.path.join(root, 'shorts'),
         'root': root,
         'jsonFile': os.path.join(root, 'project.json'),
         'sourcesDir': os.path.join(root, 'sources'),
@@ -3619,12 +3675,377 @@ def get_project_paths(project_id):
 
 def ensure_project_dirs(paths_obj):
     os.makedirs(paths_obj['root'], exist_ok=True)
-    os.makedirs(paths_obj['sourcesDir'], exist_ok=True)
-    os.makedirs(paths_obj['cacheDir'], exist_ok=True)
+    if not paths_obj.get('isShort'):
+        os.makedirs(paths_obj['sourcesDir'], exist_ok=True)
+        os.makedirs(paths_obj['cacheDir'], exist_ok=True)
     os.makedirs(paths_obj['exportChunksDir'], exist_ok=True)
     if paths_obj.get('textAssetsDir'):
         os.makedirs(paths_obj['textAssetsDir'], exist_ok=True)
     os.makedirs(paths_obj['exportsDir'], exist_ok=True)
+
+
+def normalize_short_frame(raw):
+    src = raw if isinstance(raw, dict) else {}
+    mode = str(src.get('mode') or 'full_9x16').strip().lower()
+    if mode not in ALLOWED_SHORT_MODES:
+        mode = 'full_9x16'
+    pos = str(src.get('position') or 'middle').strip().lower()
+    if pos not in ALLOWED_SHORT_POSITIONS:
+        pos = 'middle'
+    bg_type = str(src.get('bgType') or 'blur').strip().lower()
+    if bg_type not in ALLOWED_SHORT_BG_TYPES:
+        bg_type = 'blur'
+    crop_x = round(max(0.0, min(100.0, to_number(src.get('cropX'), 50.0))), 1)
+    raw_end_x = src.get('endCropX')
+    if raw_end_x is None or raw_end_x == '':
+        end_crop_x = None
+    else:
+        end_crop_x = round(max(0.0, min(100.0, to_number(raw_end_x, crop_x))), 1)
+    zoom = max(100, min(200, int(round(to_number(src.get('zoom'), 100.0)))))
+    offset_y = max(-100, min(100, int(round(to_number(src.get('offsetY'), 0.0)))))
+    raw_col = str(src.get('bgColor') or '#000000').strip()
+    bg_color = raw_col.lower() if re.match(r'^#[0-9a-fA-F]{6}$', raw_col) else '#000000'
+    blur_strength = max(8, min(60, int(round(to_number(src.get('blurStrength'), 28.0)))))
+    bg_dim = max(0, min(70, int(round(to_number(src.get('bgDim'), 15.0)))))
+    inset_border = bool(src.get('insetBorder', True))
+    return {
+        'mode': mode,
+        'position': pos,
+        'cropX': crop_x,
+        'endCropX': end_crop_x,
+        'zoom': zoom,
+        'offsetY': offset_y,
+        'bgType': bg_type,
+        'bgColor': bg_color,
+        'blurStrength': blur_strength,
+        'bgDim': bg_dim,
+        'insetBorder': inset_border,
+    }
+
+
+def _iter_project_short_entries(parent_paths_obj):
+    if not parent_paths_obj or parent_paths_obj.get('isShort'):
+        return []
+    shorts_dir = parent_paths_obj.get('shortsDir')
+    if not shorts_dir or not os.path.isdir(shorts_dir):
+        return []
+    parent_id = parent_paths_obj['id']
+    entries = []
+    try:
+        with os.scandir(shorts_dir) as it:
+            for entry in it:
+                if not entry.is_dir(follow_symlinks=False) or entry.name.startswith('.'):
+                    continue
+                short_id = '{}{}{}'.format(parent_id, SHORT_ID_SEP, entry.name)
+                spaths = get_project_paths(short_id)
+                if not spaths:
+                    continue
+                try:
+                    sproj = read_project_json(spaths)
+                    if isinstance(sproj, dict):
+                        entries.append((spaths, sproj))
+                except Exception:
+                    continue
+    except OSError:
+        return []
+    return entries
+
+
+def _collect_child_shorts_source_usage(parent_paths_obj):
+    usage = {}
+    for spaths, sproj in _iter_project_short_entries(parent_paths_obj):
+        sname = str(sproj.get('name') or spaths.get('shortKey') or 'Short')
+        for sid in collect_used_source_ids(sproj):
+            names = usage.setdefault(sid, [])
+            if sname not in names:
+                names.append(sname)
+    return usage
+
+
+def _rewrite_project_api_urls(val, old_id, new_id):
+    if not isinstance(val, str) or not old_id or not new_id or old_id == new_id:
+        return val
+    return val.replace('/api/projects/{}/'.format(old_id), '/api/projects/{}/'.format(new_id))
+
+
+def _sync_short_sources_from_parent(short_project, paths_obj):
+    if not isinstance(short_project, dict) or not paths_obj or not paths_obj.get('isShort'):
+        return short_project
+    parent_id = paths_obj.get('parentId')
+    parent_paths = get_project_paths(parent_id)
+    if not parent_paths:
+        return short_project
+    parent_proj = read_project_json(parent_paths)
+    if not isinstance(parent_proj, dict):
+        return short_project
+    short_id = paths_obj['id']
+    short_project['isShort'] = True
+    short_project['parentProjectId'] = parent_id
+    short_project['parentProjectName'] = parent_proj.get('name') or short_project.get('parentProjectName') or parent_id
+    short_project['aspectRatio'] = '9:16'
+    short_project['targetFps'] = normalize_target_fps(parent_proj.get('targetFps'))
+    short_project['interpolationEngine'] = normalize_interpolation_engine(parent_proj.get('interpolationEngine'))
+
+    parent_sources = parent_proj.get('sources') if isinstance(parent_proj.get('sources'), list) else []
+    used_ids = collect_used_source_ids(short_project)
+
+    synced = []
+    seen = set()
+    for ps in parent_sources:
+        sid = ps.get('id')
+        if not sid or sid in seen:
+            continue
+        seen.add(sid)
+        sc = copy.deepcopy(ps)
+        for uk in ('thumbnailUrl', 'peaksUrl'):
+            if sc.get(uk):
+                sc[uk] = _rewrite_project_api_urls(sc[uk], parent_id, short_id)
+        if isinstance(sc.get('interpolated48'), dict) and sc['interpolated48'].get('streamUrl'):
+            sc['interpolated48']['streamUrl'] = _rewrite_project_api_urls(sc['interpolated48']['streamUrl'], parent_id, short_id)
+        if isinstance(sc.get('interpolated48Engines'), dict):
+            for em in sc['interpolated48Engines'].values():
+                if isinstance(em, dict) and em.get('streamUrl'):
+                    em['streamUrl'] = _rewrite_project_api_urls(em['streamUrl'], parent_id, short_id)
+        if isinstance(sc.get('reversedCache'), dict):
+            for rm in sc['reversedCache'].values():
+                if isinstance(rm, dict) and rm.get('streamUrl'):
+                    rm['streamUrl'] = _rewrite_project_api_urls(rm['streamUrl'], parent_id, short_id)
+        synced.append(sc)
+
+    for old_s in (short_project.get('sources') or []):
+        if not isinstance(old_s, dict):
+            continue
+        sid = old_s.get('id')
+        if sid and sid not in seen and sid in used_ids:
+            ms = copy.deepcopy(old_s)
+            ms['missing'] = True
+            synced.append(ms)
+            seen.add(sid)
+
+    short_project['sources'] = synced
+    return short_project
+
+
+def _build_short_snapshot_from_parent(
+    parent_proj,
+    short_id,
+    short_name,
+    parent_id,
+    scope='full',
+    selected_clip_ids=None,
+    keep_texts=False,
+    created_at=None,
+):
+    now = iso_now()
+    p_norm = copy.deepcopy(parent_proj)
+    normalize_project_data(p_norm)
+    p_tracks = p_norm.get('tracks') or {}
+    p_t1 = p_tracks.get('track1') or []
+    p_trans = p_norm.get('transitions') or []
+    p_filters = p_norm.get('filters') or []
+    p_texts = p_norm.get('texts') or []
+
+    def _convert_trans_list(tlist):
+        out = []
+        for t in tlist:
+            if not isinstance(t, dict):
+                continue
+            tc = copy.deepcopy(t)
+            if tc.get('type') == 'ai_morph':
+                tc['type'] = 'dissolve'
+                tc.pop('morphEngine', None)
+                tc.pop('upscaleMode', None)
+                tc.pop('bridgeHash', None)
+                tc.pop('bridgeMeta', None)
+            out.append(tc)
+        return out
+
+    def _clip_dur(c):
+        return get_post_speed_duration_frames(c.get('inFrame', 0), c.get('outFrame', 1), c.get('speed', 1.0))
+
+    def _slice_interval_items(items, win_start, win_end, frame_key='startFrame', dur_key='durationFrames', clamp_text=False):
+        out = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            s0 = int(round(to_number(it.get(frame_key), 0)))
+            d0 = max(1, int(round(to_number(it.get(dur_key), 1))))
+            e0 = s0 + d0
+            ov_s = max(win_start, s0)
+            ov_e = min(win_end, e0)
+            if ov_e <= ov_s:
+                continue
+            ni = copy.deepcopy(it)
+            ni[frame_key] = ov_s - win_start
+            ni[dur_key] = ov_e - ov_s
+            if clamp_text:
+                ni['x'] = round(max(0.1, min(0.9, to_number(ni.get('x'), 0.5))), 4)
+            out.append(ni)
+        return out
+
+    def _slice_audio_track(tlist, win_start, win_end):
+        out = []
+        for c in tlist:
+            if not isinstance(c, dict):
+                continue
+            s0 = int(round(to_number(c.get('timelineStartFrame'), 0)))
+            d0 = _clip_dur(c)
+            e0 = s0 + d0
+            ov_s = max(win_start, s0)
+            ov_e = min(win_end, e0)
+            if ov_e <= ov_s:
+                continue
+            nc = copy.deepcopy(c)
+            sp = max(0.01, to_number(nc.get('speed'), 1.0))
+            trim_head_tl = ov_s - s0
+            trim_tail_tl = e0 - ov_e
+            in_f = max(0, int(round(to_number(nc.get('inFrame'), 0))))
+            out_f = max(in_f + 1, int(round(to_number(nc.get('outFrame'), in_f + 1))))
+            if not nc.get('reversed'):
+                new_in = in_f + int(round(trim_head_tl * sp))
+                new_out = out_f - int(round(trim_tail_tl * sp))
+            else:
+                new_in = in_f + int(round(trim_tail_tl * sp))
+                new_out = out_f - int(round(trim_head_tl * sp))
+            nc['inFrame'] = max(0, new_in)
+            nc['outFrame'] = max(nc['inFrame'] + 1, new_out)
+            nc['timelineStartFrame'] = ov_s - win_start
+            out.append(nc)
+        return out
+
+    sel_set = {str(cid) for cid in (selected_clip_ids or []) if cid} if scope == 'selected' else set()
+    use_selected = scope == 'selected' and bool(sel_set)
+
+    if use_selected:
+        kept_t1 = [copy.deepcopy(c) for c in p_t1 if isinstance(c, dict) and c.get('id') in sel_set]
+        if not kept_t1:
+            raise ValueError('No matching Track 1 clips found for Selected Clips scope.')
+        first_orig_start = int(round(to_number(kept_t1[0].get('timelineStartFrame'), 0)))
+        last_orig_end = int(round(to_number(kept_t1[-1].get('timelineStartFrame'), 0))) + _clip_dur(kept_t1[-1])
+        kept_ids = [c.get('id') for c in kept_t1 if c.get('id')]
+        kept_id_set = set(kept_ids)
+
+        kept_trans = []
+        for t in _convert_trans_list(p_trans):
+            f_id, to_id = t.get('fromClipId'), t.get('toClipId')
+            if f_id == TIMELINE_START_ID and to_id == kept_ids[0]:
+                kept_trans.append(t)
+            elif to_id == TIMELINE_END_ID and f_id == kept_ids[-1]:
+                kept_trans.append(t)
+            elif f_id in kept_id_set and to_id in kept_id_set:
+                try:
+                    if kept_ids.index(to_id) == kept_ids.index(f_id) + 1:
+                        kept_trans.append(t)
+                except ValueError:
+                    pass
+
+        old_start_by_id = {c.get('id'): int(round(to_number(c.get('timelineStartFrame'), 0))) for c in kept_t1 if c.get('id')}
+        layout = resolve_track1_layout_and_transitions(kept_t1, kept_trans)
+        new_start_by_id = {}
+        repacked_t1 = []
+        for raw_c, lay_c in zip(kept_t1, layout['clips']):
+            raw_c['timelineStartFrame'] = lay_c['timelineStartFrame']
+            raw_c['shortFrame'] = normalize_short_frame(None)
+            raw_c.pop('lockGroupId', None)
+            raw_c.pop('avLockGroupId', None)
+            if raw_c.get('id'):
+                new_start_by_id[raw_c['id']] = lay_c['timelineStartFrame']
+            repacked_t1.append(raw_c)
+
+        repacked_t0 = []
+        for ac in (p_tracks.get('track0') or []):
+            if not isinstance(ac, dict):
+                continue
+            lid = ac.get('linkedVideoClipId')
+            if isinstance(lid, str) and lid in new_start_by_id:
+                nac = copy.deepcopy(ac)
+                delta = int(round(to_number(ac.get('timelineStartFrame'), 0))) - old_start_by_id.get(lid, 0)
+                nac['timelineStartFrame'] = max(0, new_start_by_id[lid] + delta)
+                repacked_t0.append(nac)
+
+        win_end = max(first_orig_start + 1, last_orig_end)
+        s_tracks = {
+            'track1': repacked_t1,
+            'track0': repacked_t0,
+            'track2': _slice_audio_track(p_tracks.get('track2') or [], first_orig_start, win_end),
+            'track3': _slice_audio_track(p_tracks.get('track3') or [], first_orig_start, win_end),
+            'track4': _slice_audio_track(p_tracks.get('track4') or [], first_orig_start, win_end),
+        }
+        s_filters = _slice_interval_items(p_filters, first_orig_start, win_end)
+        s_texts = _slice_interval_items(p_texts, first_orig_start, win_end, clamp_text=True) if keep_texts else []
+    else:
+        repacked_t1 = []
+        for c in p_t1:
+            if not isinstance(c, dict):
+                continue
+            nc = copy.deepcopy(c)
+            nc['shortFrame'] = normalize_short_frame(None)
+            repacked_t1.append(nc)
+        kept_trans = _convert_trans_list(p_trans)
+        s_tracks = {
+            'track1': repacked_t1,
+            'track0': copy.deepcopy(p_tracks.get('track0') or []),
+            'track2': copy.deepcopy(p_tracks.get('track2') or []),
+            'track3': copy.deepcopy(p_tracks.get('track3') or []),
+            'track4': copy.deepcopy(p_tracks.get('track4') or []),
+        }
+        s_filters = copy.deepcopy(p_filters)
+        s_texts = []
+        if keep_texts:
+            for tc in p_texts:
+                if not isinstance(tc, dict):
+                    continue
+                nt = copy.deepcopy(tc)
+                nt['x'] = round(max(0.1, min(0.9, to_number(nt.get('x'), 0.5))), 4)
+                s_texts.append(nt)
+
+    return {
+        'id': short_id,
+        'name': str(short_name or 'Short 1').strip() or 'Short 1',
+        'isShort': True,
+        'parentProjectId': parent_id,
+        'parentProjectName': p_norm.get('name') or parent_id,
+        'aspectRatio': '9:16',
+        'createdAt': created_at or now,
+        'updatedAt': now,
+        'snapEnabled': bool(p_norm.get('snapEnabled', True)),
+        'rippleSyncAudio': bool(p_norm.get('rippleSyncAudio', True)),
+        'targetFps': normalize_target_fps(p_norm.get('targetFps')),
+        'interpolationEngine': normalize_interpolation_engine(p_norm.get('interpolationEngine')),
+        'trackMuted': normalize_track_muted(p_norm.get('trackMuted')),
+        'sources': copy.deepcopy(p_norm.get('sources') or []),
+        'tracks': s_tracks,
+        'transitions': kept_trans,
+        'filters': s_filters,
+        'texts': s_texts,
+        'tags': [],
+        'isMergeTarget': False,
+        'mergedInto': None,
+    }
+
+
+def _build_short_summary(spaths, sproj, measure_fn=None):
+    tracks = sproj.get('tracks') if isinstance(sproj.get('tracks'), dict) else {}
+    t1 = tracks.get('track1') if isinstance(tracks.get('track1'), list) else []
+    total_frames = compute_track1_duration_frames(t1, sproj.get('transitions') or [])
+    disk_bytes = 0
+    if measure_fn:
+        try:
+            disk_bytes, _ = measure_fn(spaths['root'], set())
+        except Exception:
+            disk_bytes = 0
+    return {
+        'id': sproj.get('id') or spaths['id'],
+        'shortKey': spaths.get('shortKey'),
+        'parentProjectId': spaths.get('parentId'),
+        'name': sproj.get('name') or 'Short',
+        'createdAt': sproj.get('createdAt'),
+        'updatedAt': sproj.get('updatedAt'),
+        'clipCount': len(t1),
+        'durationSec': round(total_frames / float(FPS), 2),
+        'durationFrames': int(total_frames),
+        'diskBytes': disk_bytes,
+    }
 
 
 def read_project_json(paths_obj):
@@ -3837,6 +4258,15 @@ def _copy_ai_morph_meta_fields(src_dict, dst_dict):
 
 
 def check_project_48_export_readiness(project, paths_obj):
+    if (paths_obj and paths_obj.get('isShort')) or project.get('isShort'):
+        return {
+            'ready': True,
+            'convertingCount': 0,
+            'unconvertedCount': 0,
+            'keep24Count': 0,
+            'code': None,
+            'error': None,
+        }
     if normalize_target_fps(project.get('targetFps')) != 48:
         return {
             'ready': True,
@@ -4864,6 +5294,8 @@ def normalize_project_data(project):
                 clip['a0Removed'] = True
             else:
                 clip.pop('a0Removed', None)
+            if project.get('isShort') or 'shortFrame' in c:
+                clip['shortFrame'] = normalize_short_frame(c.get('shortFrame'))
             norm_t1.append(clip)
     sanitize_track1_lock_groups(norm_t1)
     tracks['track1'] = norm_t1
@@ -4971,6 +5403,13 @@ def normalize_project_data(project):
     project['isMergeTarget'] = False if project['mergedInto'] else bool(project.get('isMergeTarget'))
     project['targetFps'] = normalize_target_fps(project.get('targetFps'))
     project['interpolationEngine'] = normalize_interpolation_engine(project.get('interpolationEngine'))
+    project['isShort'] = bool(project.get('isShort'))
+    if project['isShort']:
+        project['aspectRatio'] = '9:16'
+        if project.get('parentProjectId'):
+            project['parentProjectId'] = str(project['parentProjectId'])
+        if project.get('parentProjectName'):
+            project['parentProjectName'] = str(project['parentProjectName'])
     project['autoProcessNew'] = normalize_auto_process_new(
         project.get('autoProcessNew'), default_interp_engine=project.get('interpolationEngine')
     )
@@ -7674,6 +8113,7 @@ def _compute_export_chunk_hash(encoding_sig, chunk_duration_frames, chunk_clips,
             'sourceWidth': int(to_number(src.get('width'), 0)),
             'sourceHeight': int(to_number(src.get('height'), 0)),
             'isImage': src.get('mediaType') == 'image',
+            **({'shortFrame': normalize_short_frame(c.get('shortFrame'))} if c.get('shortFrame') is not None else {}),
         })
 
     trans_sig = [
@@ -7755,6 +8195,152 @@ def _compute_export_chunk_hash(encoding_sig, chunk_duration_frames, chunk_clips,
     }
     raw = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')
     return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def _build_short_clip_framing_graph(in_pad, clip_idx, sf, out_w, out_h, full_dur_out, clip_src_w, clip_src_h, pre_parts, post_parts, norm_pad):
+    f = normalize_short_frame(sf)
+    mode = f['mode']
+    pos = f['position']
+    bg_type = f['bgType']
+    bg_color = '0x' + f['bgColor'].lstrip('#')
+    x0 = f['cropX'] / 100.0
+    end_x = f['endCropX']
+    if end_x is not None and abs(end_x - f['cropX']) >= 0.05:
+        dx = (end_x / 100.0) - x0
+        denom = max(1, int(full_dur_out) - 1)
+        pan_expr = '({:.6f}+({:.6f})*min(1,n/{}))'.format(x0, dx, denom)
+    else:
+        pan_expr = '{:.6f}'.format(x0)
+
+    if mode == 'full_9x16':
+        z = max(1.0, min(2.0, f['zoom'] / 100.0))
+        sw = max(out_w, (js_round(out_w * z) // 2) * 2)
+        sh = max(out_h, (js_round(out_h * z) // 2) * 2)
+        oy = max(0.0, min(1.0, (f['offsetY'] + 100.0) / 200.0))
+        x_expr = '(iw-{})*{}'.format(out_w, pan_expr)
+        y_expr = '(ih-{})*{:.6f}'.format(out_h, oy)
+        chain = list(pre_parts) + [
+            'scale={}:{}:flags=lanczos:force_original_aspect_ratio=increase'.format(sw, sh),
+            "crop={}:{}:'{}':'{}'".format(out_w, out_h, x_expr, y_expr),
+            'setsar=1',
+            'format=yuv420p',
+        ] + list(post_parts)
+        return ['{}{}{}'.format(in_pad, ','.join(chain), norm_pad)]
+
+    if mode == 'square_1x1':
+        sq = out_w
+        z = max(1.0, min(2.0, f['zoom'] / 100.0))
+        sq_z = max(sq, (js_round(sq * z) // 2) * 2)
+        oy = max(0.0, min(1.0, (f['offsetY'] + 100.0) / 200.0))
+        y_pos = 0 if pos == 'top' else (max(0, (out_h - sq) // 2) if pos == 'middle' else max(0, out_h - sq))
+        x_expr_sq = '(iw-{})*{}'.format(sq, pan_expr)
+        y_expr_sq = '(ih-{})*{:.6f}'.format(sq, oy)
+        fg_parts = [
+            'scale={}:{}:flags=lanczos:force_original_aspect_ratio=increase'.format(sq_z, sq_z),
+            "crop={}:{}:'{}':'{}'".format(sq, sq, x_expr_sq, y_expr_sq),
+            'setsar=1',
+            'format=yuv420p',
+        ]
+        border_parts = []
+        if f['insetBorder']:
+            if y_pos > 0:
+                border_parts.append('drawbox=x=0:y={}:w={}:h=2:color=white@0.28:t=fill'.format(y_pos, out_w))
+            if y_pos + sq < out_h:
+                border_parts.append('drawbox=x=0:y={}:w={}:h=2:color=white@0.28:t=fill'.format(max(0, y_pos + sq - 2), out_w))
+        if bg_type == 'solid':
+            chain = list(pre_parts) + fg_parts + [
+                'pad={}:{}:0:{}:color={}'.format(out_w, out_h, y_pos, bg_color),
+            ] + border_parts + ['format=yuv420p'] + list(post_parts)
+            return ['{}{}{}'.format(in_pad, ','.join(chain), norm_pad)]
+
+        lines = []
+        if pre_parts:
+            pre_tag = '[sp_{}]'.format(clip_idx)
+            lines.append('{}{}{}'.format(in_pad, ','.join(pre_parts), pre_tag))
+        else:
+            pre_tag = in_pad
+        fg_in = '[sfg_{}]'.format(clip_idx)
+        bg_in = '[sbg_{}]'.format(clip_idx)
+        fg_out = '[sfgc_{}]'.format(clip_idx)
+        bg_out = '[sbgb_{}]'.format(clip_idx)
+        lines.append('{}split=2{}{}'.format(pre_tag, fg_in, bg_in))
+        sigma = max(1.0, float(f['blurStrength']) * (float(out_w) / 1080.0))
+        dim_k = max(0.2, 1.0 - float(f['bgDim']) / 100.0)
+        lines.append(
+            '{}scale={}:{}:flags=lanczos:force_original_aspect_ratio=increase,'
+            'crop={}:{},gblur=sigma={:.2f}:steps=2,'
+            'colorchannelmixer=rr={:.3f}:gg={:.3f}:bb={:.3f},setsar=1,format=yuv420p{}'.format(
+                bg_in, out_w, out_h, out_w, out_h, sigma, dim_k, dim_k, dim_k, bg_out
+            )
+        )
+        lines.append('{}{}{}'.format(fg_in, ','.join(fg_parts), fg_out))
+        tail_ov = ['overlay=0:{}:shortest=1'.format(y_pos)] + border_parts + ['format=yuv420p'] + list(post_parts)
+        lines.append('{}{}{}{}'.format(bg_out, fg_out, ','.join(tail_ov), norm_pad))
+        return lines
+
+    # fit_16x9
+    if clip_src_w > 0 and clip_src_h > 0:
+        fg_h = max(2, min(out_h, (js_round(out_w * (float(clip_src_h) / float(clip_src_w))) // 2) * 2))
+    else:
+        fg_h = max(2, min(out_h, (js_round(out_w * (9.0 / 16.0)) // 2) * 2))
+    y_pos_num = 0 if pos == 'top' else (max(0, (out_h - fg_h) // 2) if pos == 'middle' else max(0, out_h - fg_h))
+    z = max(1.0, min(2.0, f['zoom'] / 100.0))
+    if z > 1.001:
+        sw = max(out_w, (js_round(out_w * z) // 2) * 2)
+        sh = max(fg_h, (js_round(fg_h * z) // 2) * 2)
+        oy = max(0.0, min(1.0, (f['offsetY'] + 100.0) / 200.0))
+        x_expr_fit = '(iw-{})*{}'.format(out_w, pan_expr)
+        y_expr_fit = '(ih-{})*{:.6f}'.format(fg_h, oy)
+        fg_parts = [
+            'scale={}:{}:flags=lanczos:force_original_aspect_ratio=increase'.format(sw, sh),
+            "crop={}:{}:'{}':'{}'".format(out_w, fg_h, x_expr_fit, y_expr_fit),
+            'setsar=1',
+            'format=yuv420p',
+        ]
+    else:
+        fg_parts = [
+            'scale={}:{}:flags=lanczos:force_original_aspect_ratio=decrease'.format(out_w, out_h),
+            'setsar=1',
+            'format=yuv420p',
+        ]
+    border_parts = []
+    if f['insetBorder']:
+        if y_pos_num > 0:
+            border_parts.append('drawbox=x=0:y={}:w={}:h=2:color=white@0.28:t=fill'.format(y_pos_num, out_w))
+        if y_pos_num + fg_h < out_h:
+            border_parts.append('drawbox=x=0:y={}:w={}:h=2:color=white@0.28:t=fill'.format(max(0, y_pos_num + fg_h - 2), out_w))
+    if bg_type == 'solid':
+        pad_y = '0' if pos == 'top' else ('(oh-ih)/2' if pos == 'middle' else 'oh-ih')
+        chain = list(pre_parts) + fg_parts + [
+            'pad={}:{}:(ow-iw)/2:{}:color={}'.format(out_w, out_h, pad_y, bg_color),
+        ] + border_parts + ['format=yuv420p'] + list(post_parts)
+        return ['{}{}{}'.format(in_pad, ','.join(chain), norm_pad)]
+
+    lines = []
+    if pre_parts:
+        pre_tag = '[sp_{}]'.format(clip_idx)
+        lines.append('{}{}{}'.format(in_pad, ','.join(pre_parts), pre_tag))
+    else:
+        pre_tag = in_pad
+    fg_in = '[sfg_{}]'.format(clip_idx)
+    bg_in = '[sbg_{}]'.format(clip_idx)
+    fg_out = '[sfgc_{}]'.format(clip_idx)
+    bg_out = '[sbgb_{}]'.format(clip_idx)
+    lines.append('{}split=2{}{}'.format(pre_tag, fg_in, bg_in))
+    sigma = max(1.0, float(f['blurStrength']) * (float(out_w) / 1080.0))
+    dim_k = max(0.2, 1.0 - float(f['bgDim']) / 100.0)
+    lines.append(
+        '{}scale={}:{}:flags=lanczos:force_original_aspect_ratio=increase,'
+        'crop={}:{},gblur=sigma={:.2f}:steps=2,'
+        'colorchannelmixer=rr={:.3f}:gg={:.3f}:bb={:.3f},setsar=1,format=yuv420p{}'.format(
+            bg_in, out_w, out_h, out_w, out_h, sigma, dim_k, dim_k, dim_k, bg_out
+        )
+    )
+    lines.append('{}{}{}'.format(fg_in, ','.join(fg_parts), fg_out))
+    ov_y = '0' if pos == 'top' else ('(H-h)/2' if pos == 'middle' else 'H-h')
+    tail_ov = ['overlay=(W-w)/2:{}:shortest=1'.format(ov_y)] + border_parts + ['format=yuv420p'] + list(post_parts)
+    lines.append('{}{}{}{}'.format(bg_out, fg_out, ','.join(tail_ov), norm_pad))
+    return lines
 
 
 def _build_segment_ffmpeg_spec(
@@ -7909,40 +8495,20 @@ def _build_segment_ffmpeg_spec(
         tail_pad = ((int(math.ceil(1.0 / clip['speed'])) + 1) if (not is_img_clip and clip['speed'] < 1.0) else 1) * fps_mult
         clip_src_w = int(to_number((clip.get('source') or {}).get('width'), 0))
         clip_src_h = int(to_number((clip.get('source') or {}).get('height'), 0))
-        scale_parts = []
-        if not (clip_src_w == out_w and clip_src_h == out_h):
-            ar_diff = 999.0
-            if clip_src_w > 0 and clip_src_h > 0 and out_w > 0 and out_h > 0:
-                target_ar = float(out_w) / float(out_h)
-                ar_diff = abs((float(clip_src_w) / float(clip_src_h)) - target_ar) / target_ar
-            if ar_diff <= 0.02:
-                scale_parts = [
-                    'scale={}:{}:flags=lanczos:force_original_aspect_ratio=increase'.format(out_w, out_h),
-                    'crop={}:{}'.format(out_w, out_h),
-                ]
-            else:
-                scale_parts = [
-                    'scale={}:{}:flags=lanczos:force_original_aspect_ratio=decrease'.format(out_w, out_h),
-                    'pad={}:{}:(ow-iw)/2:(oh-ih)/2:black'.format(out_w, out_h),
-                ]
-        parts.extend([
-            'fps={}'.format(out_fps),
-        ] + scale_parts + [
-            'setsar=1',
-            'format=yuv420p',
-            'tpad=stop_mode=clone:stop={}'.format(tail_pad),
-        ])
+        is_short_export = bool(out_h > out_w)
+        pre_parts = list(parts) + ['fps={}'.format(out_fps)]
+        post_parts = ['tpad=stop_mode=clone:stop={}'.format(tail_pad)]
         if clip.get('postTrimStart') is not None and clip.get('postTrimEnd') is not None:
             pt_s = clip['postTrimStart'] * fps_mult
             pt_e = clip['postTrimEnd'] * fps_mult
-            parts.extend([
+            post_parts.extend([
                 'trim=start_frame=0:end_frame={}'.format(full_dur_out),
                 'setpts=PTS-STARTPTS',
                 'trim=start_frame={}:end_frame={}'.format(pt_s, pt_e),
                 'setpts=PTS-STARTPTS',
             ])
         else:
-            parts.extend([
+            post_parts.extend([
                 'trim=start_frame=0:end_frame={}'.format(dur_out),
                 'setpts=PTS-STARTPTS',
             ])
@@ -7951,13 +8517,13 @@ def _build_segment_ffmpeg_spec(
         if isinstance(sf_edge, dict) and sf_edge.get('type') in FADE_TRANSITIONS:
             ff_s = max(1, min(max(1, dur_out - 1), int(sf_edge.get('rampFrames', 1)) * fps_mult))
             fc_s = 'white' if sf_edge['type'] == 'fade_white' else 'black'
-            parts.append('fade=t=in:start_frame=0:nb_frames={}:color={}'.format(ff_s, fc_s))
+            post_parts.append('fade=t=in:start_frame=0:nb_frames={}:color={}'.format(ff_s, fc_s))
         ef_edge = clip.get('endEdgeFade')
         if isinstance(ef_edge, dict) and ef_edge.get('type') in FADE_TRANSITIONS and dur_out > 1:
             ff_e = max(1, min(dur_out - 1, int(ef_edge.get('rampFrames', 1)) * fps_mult))
             fc_e = 'white' if ef_edge['type'] == 'fade_white' else 'black'
             f_start_e = max(0, dur_out - ff_e - 1)
-            parts.append('fade=t=out:start_frame={}:nb_frames={}:color={}'.format(f_start_e, ff_e, fc_e))
+            post_parts.append('fade=t=out:start_frame={}:nb_frames={}:color={}'.format(f_start_e, ff_e, fc_e))
 
         left_out = clip['leftTransitionFrames'] * fps_mult
         right_out = clip['rightTransitionFrames'] * fps_mult
@@ -7967,12 +8533,34 @@ def _build_segment_ffmpeg_spec(
         has_fb_right = bool(out_trans_i and out_trans_i['type'] == 'fast_backward')
         slice_count = (1 if has_left else 0) + 1 + (1 if has_right else 0) + (1 if has_fb_right else 0)
 
-        if slice_count == 1:
-            filter_lines.append('{}{}[v_body_{}]'.format(in_pad, ','.join(parts), i))
-            continue
+        norm_pad = '[v_body_{}]'.format(i) if slice_count == 1 else '[v_norm_{}]'.format(i)
+        if is_short_export:
+            filter_lines.extend(_build_short_clip_framing_graph(
+                in_pad, i, clip.get('shortFrame'), out_w, out_h, full_dur_out, clip_src_w, clip_src_h,
+                pre_parts, post_parts, norm_pad,
+            ))
+        else:
+            scale_parts = []
+            if not (clip_src_w == out_w and clip_src_h == out_h):
+                ar_diff = 999.0
+                if clip_src_w > 0 and clip_src_h > 0 and out_w > 0 and out_h > 0:
+                    target_ar = float(out_w) / float(out_h)
+                    ar_diff = abs((float(clip_src_w) / float(clip_src_h)) - target_ar) / target_ar
+                if ar_diff <= 0.02:
+                    scale_parts = [
+                        'scale={}:{}:flags=lanczos:force_original_aspect_ratio=increase'.format(out_w, out_h),
+                        'crop={}:{}'.format(out_w, out_h),
+                    ]
+                else:
+                    scale_parts = [
+                        'scale={}:{}:flags=lanczos:force_original_aspect_ratio=decrease'.format(out_w, out_h),
+                        'pad={}:{}:(ow-iw)/2:(oh-ih)/2:black'.format(out_w, out_h),
+                    ]
+            full_chain = pre_parts + scale_parts + ['setsar=1', 'format=yuv420p'] + post_parts
+            filter_lines.append('{}{}{}'.format(in_pad, ','.join(full_chain), norm_pad))
 
-        norm_pad = '[v_norm_{}]'.format(i)
-        filter_lines.append('{}{}{}'.format(in_pad, ','.join(parts), norm_pad))
+        if slice_count == 1:
+            continue
 
         split_pads = []
         if has_left:
@@ -8257,7 +8845,7 @@ def _build_segment_ffmpeg_spec(
         for op, exprs in filter_by_op['blur'].items():
             expr = '+'.join(exprs)
             p = op / 100.0
-            sigma = max(0.8, 12.0 * p * (out_w / 1920.0))
+            sigma = max(0.8, 12.0 * p * (max(out_w, out_h) / 1920.0))
             fx_chain.append("gblur=sigma={:.2f}:steps=2:enable='{}'".format(sigma, expr))
         for op, exprs in filter_by_op['chromatic'].items():
             expr = '+'.join(exprs)
@@ -8332,7 +8920,7 @@ def _build_segment_ffmpeg_spec(
         for k, (op, exprs) in enumerate(filter_by_op['halo'].items()):
             expr = '+'.join(exprs)
             p = op / 100.0
-            sigma = max(4.0, 22.0 * (out_w / 1920.0))
+            sigma = max(4.0, 22.0 * (max(out_w, out_h) / 1920.0))
 
             def _add_halo(inp, outp, kk=k, ex=expr, sig=sigma, pp=p):
                 bp = 'vfx_hb_{}'.format(kk)
@@ -8422,7 +9010,7 @@ def _build_segment_ffmpeg_spec(
         for k, (op_min, op_max, seg_expr, t_orig0, ramp_dur, orig_dur) in enumerate(blur_io_segments):
             peak = max(1, max(op_min, op_max))
             p = peak / 100.0
-            sigma = max(1.0, 14.0 * p * (out_w / 1920.0))
+            sigma = max(1.0, 14.0 * p * (max(out_w, out_h) / 1920.0))
             if op_min == op_max:
                 w_expr = 'sin(PI*clip((T-({to0:.6f}))/{od:.6f},0,1))'.format(to0=t_orig0, od=orig_dur)
             else:
@@ -8539,7 +9127,7 @@ def _build_segment_ffmpeg_spec(
                     elif ft == 'film_grain':
                         filter_lines.append("[{i}]noise=alls=24:allf=t+u:enable='{ex}',format=yuv420p[{f}]".format(i=fx_in, ex=ex, f=fx_full))
                     elif ft == 'blur':
-                        sigma = max(0.8, 12.0 * (out_w / 1920.0))
+                        sigma = max(0.8, 12.0 * (max(out_w, out_h) / 1920.0))
                         filter_lines.append("[{i}]gblur=sigma={sig:.2f}:steps=2:enable='{ex}',format=yuv420p[{f}]".format(i=fx_in, sig=sigma, ex=ex, f=fx_full))
                     elif ft == 'chromatic':
                         dx = max(2, js_round(out_w / 140.0))
@@ -8564,7 +9152,7 @@ def _build_segment_ffmpeg_spec(
                         hb = px + '_hb'
                         hh = px + '_hh'
                         hg = px + '_hg'
-                        sigma = max(4.0, 22.0 * (out_w / 1920.0))
+                        sigma = max(4.0, 22.0 * (max(out_w, out_h) / 1920.0))
                         filter_lines.append('[{}]split=2[{}][{}]'.format(fx_in, hb, hh))
                         filter_lines.append(
                             "[{hh}]lutyuv=y='if(gt(val,165),(val-165)*2.4,0)':u=128:v=128:enable='{ex}',"
@@ -8841,7 +9429,7 @@ def _build_segment_ffmpeg_spec(
                         b_edge.append("gt(t,{:.6f})".format(d_out_st))
                     b_expr = b_terms[0] if len(b_terms) == 1 else "max({},{})".format(b_terms[0], b_terms[1])
                     b_en = '+'.join(b_edge)
-                    sigma = max(2.0, 10.0 * (out_w / 1920.0))
+                    sigma = max(2.0, 10.0 * (max(out_w, out_h) / 1920.0))
                     bc = 'vtxt_bc_{}'.format(idx_t)
                     bb = 'vtxt_bb_{}'.format(idx_t)
                     bg = 'vtxt_bg_{}'.format(idx_t)
@@ -9125,8 +9713,15 @@ def build_export_pipeline(project, paths_obj, options):
         '1280x720': {'w': 1280, 'h': 720, 'tag': '720p'},
         '2560x1440': {'w': 2560, 'h': 1440, 'tag': '2k'},
         '3840x2160': {'w': 3840, 'h': 2160, 'tag': '4k'},
+        '1080x1920': {'w': 1080, 'h': 1920, 'tag': '1080x1920'},
+        '720x1280': {'w': 720, 'h': 1280, 'tag': '720x1280'},
+        '1440x2560': {'w': 1440, 'h': 2560, 'tag': '1440x2560'},
     }
-    res_spec = res_map.get(str(options.get('resolution') or '1920x1080'), res_map['1920x1080'])
+    is_short_proj = bool((paths_obj and paths_obj.get('isShort')) or project.get('isShort'))
+    req_res = str(options.get('resolution') or ('1080x1920' if is_short_proj else '1920x1080'))
+    if is_short_proj and req_res not in VERTICAL_EXPORT_RESOLUTIONS:
+        req_res = '1080x1920'
+    res_spec = res_map.get(req_res, res_map['1080x1920' if is_short_proj else '1920x1080'])
     out_w = res_spec['w']
     out_h = res_spec['h']
 
@@ -9333,7 +9928,7 @@ def build_export_pipeline(project, paths_obj, options):
             '-tune', 'hq',
         ] + rate_args + [
             '-profile:v', 'high',
-            '-level', '5.1' if out_w > 1920 else '4.1',
+            '-level', '5.1' if max(out_w, out_h) > 1920 else '4.1',
         ]
     else:
         video_codec_args = [
@@ -9341,7 +9936,7 @@ def build_export_pipeline(project, paths_obj, options):
             '-preset', 'medium',
         ] + rate_args + [
             '-profile:v', 'high',
-            '-level', '5.1' if out_w > 1920 else '4.1',
+            '-level', '5.1' if max(out_w, out_h) > 1920 else '4.1',
         ]
 
     raw_abr = re.sub(r'\s*kbps$', 'k', str(options.get('audioBitrate') or '192k').lower())
@@ -9383,7 +9978,18 @@ def build_export_pipeline(project, paths_obj, options):
             cache_48 = get_source_48_cache_path(paths_obj, sid, clip_engine, src)
             has_cached_48 = os.path.isfile(cache_48) and os.path.getsize(cache_48) > 0
             clip['effectiveInterpEngine'] = clip_engine
-            if clip_engine == 'rife' and not has_cached_48:
+            if has_cached_48:
+                clip['videoInputPath'] = cache_48
+                clip['videoInputIs48'] = True
+                clip['needsInlineMinterpolate'] = False
+                rife_needed_by_clip.append(False)
+            elif is_short_proj:
+                clip['effectiveInterpEngine'] = 'keep24'
+                clip['videoInputPath'] = src['path']
+                clip['videoInputIs48'] = False
+                clip['needsInlineMinterpolate'] = False
+                rife_needed_by_clip.append(False)
+            elif clip_engine == 'rife' and not has_cached_48:
                 if not (rife_path and rife_model_dir):
                     raise ValueError(
                         'RIFE AI interpolation is selected, but rife-ncnn-vulkan or a model directory '
@@ -9393,11 +9999,6 @@ def build_export_pipeline(project, paths_obj, options):
                 clip['videoInputIs48'] = True
                 clip['needsInlineMinterpolate'] = False
                 rife_needed_by_clip.append(True)
-            elif has_cached_48:
-                clip['videoInputPath'] = cache_48
-                clip['videoInputIs48'] = True
-                clip['needsInlineMinterpolate'] = False
-                rife_needed_by_clip.append(False)
             else:
                 clip['videoInputPath'] = src['path']
                 clip['videoInputIs48'] = False
@@ -13038,6 +13639,8 @@ def _run_master_pipeline_worker(job_id, plan):
 # ---------------------------------------------------------------------------
 
 RE_PROJECT_ROOT = re.compile(r'^/api/projects/([^/]+)$')
+RE_PROJECT_SHORTS_LIST = re.compile(r'^/api/projects/([^/]+)/shorts$')
+RE_PROJECT_SHORT_RECOVER = re.compile(r'^/api/projects/([^/]+)/recover-from-main$')
 RE_PROJECT_DELETE_PREVIEW = re.compile(r'^/api/projects/([^/]+)/delete-preview$')
 RE_PROJECT_CLEAN_PREVIEW = re.compile(r'^/api/projects/([^/]+)/clean-preview$')
 RE_PROJECT_CLEAN = re.compile(r'^/api/projects/([^/]+)/clean$')
@@ -13406,6 +14009,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
 
         if req_path == '/api/projects':
             return self._handle_list_projects(head_only=head_only)
+
+        m = RE_PROJECT_SHORTS_LIST.match(req_path)
+        if m:
+            return self._handle_list_shorts(urllib.parse.unquote(m.group(1)), head_only=head_only)
 
         m = RE_PROJECT_STREAM.match(req_path)
         if m:
@@ -13918,6 +14525,14 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         m = RE_PROJECT_MERGE_INTO.match(req_path)
         if m:
             return self._handle_merge_into_project(urllib.parse.unquote(m.group(1)))
+
+        m = RE_PROJECT_SHORTS_LIST.match(req_path)
+        if m:
+            return self._handle_create_short(urllib.parse.unquote(m.group(1)))
+
+        m = RE_PROJECT_SHORT_RECOVER.match(req_path)
+        if m:
+            return self._handle_recover_short_from_main(urllib.parse.unquote(m.group(1)))
 
         m = RE_PROJECT_SOURCES_UPLOAD.match(req_path)
         if m:
@@ -14904,6 +15519,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                             'isMergeTarget': False if merged_into else bool(project.get('isMergeTarget')),
                             'mergedInto': merged_into,
                             'tags': normalize_project_tags(project.get('tags')),
+                            'shortsCount': len(_iter_project_short_entries(paths_obj)),
                             'usedAssetsBytes': used_assets_bytes,
                             'totalDiskBytes': total_disk_bytes,
                         })
@@ -15021,6 +15637,111 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)})
 
+    def _handle_list_shorts(self, parent_id, head_only=False):
+        paths_obj = get_project_paths(parent_id)
+        if not paths_obj or paths_obj.get('isShort'):
+            return self.send_json(400, {'error': 'Invalid main project id'}, head_only=head_only)
+        try:
+            parent_proj = read_project_json(paths_obj)
+            if not parent_proj:
+                return self.send_json(404, {'error': 'Main project not found'}, head_only=head_only)
+            shorts = [
+                _build_short_summary(spaths, sproj, measure_fn=self._measure_project_dir_bytes)
+                for spaths, sproj in _iter_project_short_entries(paths_obj)
+            ]
+            shorts.sort(key=lambda s: project_sort_key_ms(s.get('updatedAt')), reverse=True)
+            return self.send_json(200, {
+                'shorts': shorts,
+                'parentId': paths_obj['id'],
+                'parentName': parent_proj.get('name') or paths_obj['id'],
+            }, head_only=head_only)
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)}, head_only=head_only)
+
+    def _handle_create_short(self, parent_id):
+        paths_obj = get_project_paths(parent_id)
+        if not paths_obj or paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Shorts can only be created from a main project'})
+        try:
+            body = self.read_json_body()
+            if not isinstance(body, dict):
+                body = {}
+        except Exception:
+            body = {}
+        try:
+            with project_write_lock:
+                parent_proj = read_project_json(paths_obj)
+                if not parent_proj:
+                    return self.send_json(404, {'error': 'Main project not found'})
+                existing_count = len(_iter_project_short_entries(paths_obj))
+                raw_name = str(body.get('name') or '').strip()
+                short_name = raw_name or 'Short {}'.format(existing_count + 1)
+                scope = 'selected' if str(body.get('scope') or 'full').strip().lower() == 'selected' else 'full'
+                selected_ids = body.get('selectedClipIds') if isinstance(body.get('selectedClipIds'), list) else []
+                keep_texts = bool(body.get('keepTexts'))
+                short_key = generate_short_key()
+                short_id = '{}{}{}'.format(paths_obj['id'], SHORT_ID_SEP, short_key)
+                short_paths = get_project_paths(short_id)
+                ensure_project_dirs(short_paths)
+                short_proj = _build_short_snapshot_from_parent(
+                    parent_proj,
+                    short_id,
+                    short_name,
+                    paths_obj['id'],
+                    scope=scope,
+                    selected_clip_ids=selected_ids,
+                    keep_texts=keep_texts,
+                )
+                _sync_short_sources_from_parent(short_proj, short_paths)
+                normalize_project_data(short_proj)
+                verify_project_sources(short_proj, short_paths)
+                write_project_json_atomic(short_paths, short_proj)
+                summary = _build_short_summary(short_paths, short_proj, measure_fn=self._measure_project_dir_bytes)
+                return self.send_json(201, {'short': summary, 'project': short_proj})
+        except ValueError as exc:
+            return self.send_json(400, {'error': str(exc)})
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)})
+
+    def _handle_recover_short_from_main(self, short_id):
+        paths_obj = get_project_paths(short_id)
+        if not paths_obj or not paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Recover from main is only available in a Short sub-project'})
+        try:
+            body = self.read_json_body()
+            if not isinstance(body, dict):
+                body = {}
+        except Exception:
+            body = {}
+        keep_texts = bool(body.get('keepTexts'))
+        try:
+            with project_write_lock:
+                existing_short = read_project_json(paths_obj)
+                if not existing_short:
+                    return self.send_json(404, {'error': 'Short sub-project not found'})
+                parent_paths = get_project_paths(paths_obj['parentId'])
+                parent_proj = read_project_json(parent_paths) if parent_paths else None
+                if not parent_proj:
+                    return self.send_json(404, {'error': 'Parent main project not found'})
+                rebuilt = _build_short_snapshot_from_parent(
+                    parent_proj,
+                    paths_obj['id'],
+                    existing_short.get('name') or 'Short',
+                    paths_obj['parentId'],
+                    scope='full',
+                    keep_texts=keep_texts,
+                    created_at=existing_short.get('createdAt'),
+                )
+                _sync_short_sources_from_parent(rebuilt, paths_obj)
+                normalize_project_data(rebuilt)
+                verify_project_sources(rebuilt, paths_obj)
+                write_project_json_atomic(paths_obj, rebuilt)
+                return self.send_json(200, {'ok': True, 'project': rebuilt})
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)})
+
     def _handle_get_project(self, proj_id, head_only=False):
         paths_obj = get_project_paths(proj_id)
         if not paths_obj:
@@ -15029,6 +15750,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             project = read_project_json(paths_obj)
             if not project:
                 return self.send_json(404, {'error': 'Project not found'}, head_only=head_only)
+            if paths_obj.get('isShort'):
+                _sync_short_sources_from_parent(project, paths_obj)
             normalize_project_data(project)
             verify_project_sources(project, paths_obj)
             return self.send_json(200, {'project': project}, head_only=head_only)
@@ -15070,10 +15793,17 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     merged['targetFps'] = normalize_target_fps(payload.get('targetFps'))
                 if 'interpolationEngine' in payload:
                     merged['interpolationEngine'] = normalize_interpolation_engine(payload.get('interpolationEngine'))
-                if 'autoProcessNew' in payload and isinstance(payload.get('autoProcessNew'), dict):
+                if 'autoProcessNew' in payload and isinstance(payload.get('autoProcessNew'), dict) and not paths_obj.get('isShort'):
                     merged['autoProcessNew'] = normalize_auto_process_new(
                         payload.get('autoProcessNew'), default_interp_engine=merged.get('interpolationEngine')
                     )
+                if paths_obj.get('isShort'):
+                    merged['isShort'] = True
+                    merged['parentProjectId'] = paths_obj.get('parentId')
+                    merged['parentProjectName'] = existing.get('parentProjectName')
+                    merged['aspectRatio'] = '9:16'
+                    merged['targetFps'] = existing.get('targetFps')
+                    merged['interpolationEngine'] = existing.get('interpolationEngine')
                 existing_sources_by_id = {
                     s.get('id'): s
                     for s in (existing.get('sources') or [])
@@ -15211,6 +15941,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             has_engine = 'interpolationEngine' in body
             has_auto_proc = 'autoProcessNew' in body
             has_tags = 'tags' in body
+            if paths_obj.get('isShort'):
+                if has_target or has_merged or has_fps or has_engine or has_auto_proc or has_tags:
+                    return self.send_json(400, {'error': 'Only name can be updated in a 9:16 Shorts sub-project'})
             if not has_name and not has_target and not has_merged and not has_fps and not has_engine and not has_auto_proc and not has_tags:
                 return self.send_json(400, {'error': 'No valid fields provided to update'})
 
@@ -15280,10 +16013,14 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         if not paths_obj:
             return self.send_json(400, {'error': 'Invalid project id'})
         try:
+            if paths_obj.get('isShort'):
+                confirm_hdr = str(self.headers.get('X-gCut-Confirm-Delete') or '').strip()
+                if confirm_hdr != 'Delete':
+                    return self.send_json(400, {'error': 'Type "Delete" to confirm deleting this Short project.'})
             if not os.path.exists(paths_obj['root']):
                 return self.send_json(404, {'error': 'Project not found'})
             safe_rmtree(paths_obj['root'])
-            return self.send_json(200, {'deleted': True, 'id': paths_obj['id']})
+            return self.send_json(200, {'deleted': True, 'id': paths_obj['id'], 'isShort': bool(paths_obj.get('isShort'))})
         except OSError as exc:
             if _is_win_lock_error(exc):
                 return self.send_json(423, {'error': 'Project files are currently locked by another player or process. Close active previews/apps and try again.'})
@@ -15415,6 +16152,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         exports_dir = paths_obj['exportsDir']
 
         used_ids = collect_used_source_ids(project)
+        if not paths_obj.get('isShort'):
+            short_usage = _collect_child_shorts_source_usage(paths_obj)
+            used_ids = set(used_ids) | set(short_usage.keys())
         sources_list = project.get('sources') if isinstance(project.get('sources'), list) else []
         used_disk_paths = set()
         for s in sources_list:
@@ -15756,6 +16496,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         if not paths_obj:
             self._drain_request_body()
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
         try:
             body = self.read_json_body()
             if not isinstance(body, dict):
@@ -15885,6 +16628,29 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 self._drain_request_body()
                 return self.send_json(404, {'error': 'Project not found'})
             self._drain_request_body()
+
+            if src_paths.get('isShort'):
+                parent_id = src_paths.get('parentId')
+                new_key = generate_short_key()
+                new_id = '{}{}{}'.format(parent_id, SHORT_ID_SEP, new_key)
+                dest_paths = get_project_paths(new_id)
+                ensure_project_dirs(dest_paths)
+                if os.path.isdir(src_paths.get('textAssetsDir') or ''):
+                    copy_dir_recursive(src_paths['textAssetsDir'], dest_paths['textAssetsDir'])
+                now = iso_now()
+                cloned = copy.deepcopy(orig_project)
+                cloned['id'] = new_id
+                cloned['name'] = '{} (Copy)'.format(orig_project.get('name') or 'Short')
+                cloned['createdAt'] = now
+                cloned['updatedAt'] = now
+                cloned['isShort'] = True
+                cloned['parentProjectId'] = parent_id
+                _sync_short_sources_from_parent(cloned, dest_paths)
+                normalize_project_data(cloned)
+                verify_project_sources(cloned, dest_paths)
+                write_project_json_atomic(dest_paths, cloned)
+                summary = _build_short_summary(dest_paths, cloned, measure_fn=self._measure_project_dir_bytes)
+                return self.send_json(201, {'project': cloned, 'short': summary})
 
             new_id = generate_project_id()
             dest_paths = get_project_paths(new_id)
@@ -16267,6 +17033,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         if not paths_obj:
             self._drain_request_body()
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
 
         project = read_project_json(paths_obj)
         if not project:
@@ -16378,6 +17147,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         if not paths_obj:
             self._drain_request_body()
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
         try:
             body = self.read_json_body()
             if not isinstance(body, dict):
@@ -16447,6 +17219,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         if not paths_obj:
             self._drain_request_body()
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
 
         try:
             body = self.read_json_body()
@@ -16532,6 +17307,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         if not paths_obj:
             self._drain_request_body()
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
 
         try:
             body = self.read_json_body()
@@ -16600,6 +17378,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         paths_obj = get_project_paths(proj_id)
         if not paths_obj:
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
 
         try:
             with project_write_lock:
@@ -16629,6 +17409,12 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 if target_source.get('id') in used_ids:
                     return self.send_json(409, {
                         'error': 'Delete clips from timeline before deleting source file.',
+                    })
+                short_usage = _collect_child_shorts_source_usage(paths_obj)
+                if target_source.get('id') in short_usage:
+                    snames = ', '.join(short_usage[target_source['id']])
+                    return self.send_json(409, {
+                        'error': 'Source is used in Short(s): {}. Remove clips from those Shorts or delete the Short first.'.format(snames),
                     })
 
                 project_root_resolved = os.path.abspath(paths_obj['root'])
@@ -16891,6 +17677,8 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             if not project:
                 self._drain_request_body()
                 return self.send_json(404, {'error': 'Project not found'})
+            if paths_obj.get('isShort'):
+                _sync_short_sources_from_parent(project, paths_obj)
             ensure_project_dirs(paths_obj)
             options = self.read_json_body()
             if not isinstance(options, dict):
@@ -17908,13 +18696,16 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             return self.send_json(500, {'error': str(exc)})
 
     def _handle_interpolate_source(self, proj_id, source_id):
-        if not ffmpeg_path:
-            self._drain_request_body()
-            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
         paths_obj = get_project_paths(proj_id)
         if not paths_obj:
             self._drain_request_body()
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
+        if not ffmpeg_path:
+            self._drain_request_body()
+            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
 
         try:
             body = self.read_json_body()
@@ -17964,6 +18755,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         if not paths_obj:
             self._drain_request_body()
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
         try:
             body = self.read_json_body()
             if not isinstance(body, dict):
@@ -18077,6 +18871,9 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         if not paths_obj:
             self._drain_request_body()
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
         try:
             body = self.read_json_body()
             if not isinstance(body, dict):
@@ -18261,13 +19058,16 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             return self.send_json(500, {'error': str(exc)})
 
     def _handle_scale2k_source(self, proj_id, source_id):
-        if not ffmpeg_path:
-            self._drain_request_body()
-            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
         paths_obj = get_project_paths(proj_id)
         if not paths_obj:
             self._drain_request_body()
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
+        if not ffmpeg_path:
+            self._drain_request_body()
+            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
         try:
             body = self.read_json_body()
             if not isinstance(body, dict):
@@ -18402,11 +19202,13 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_start_interp_queue(self, proj_id):
         self._drain_request_body()
-        if not ffmpeg_path:
-            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
         paths_obj = get_project_paths(proj_id)
         if not paths_obj:
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
+        if not ffmpeg_path:
+            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
 
         with interp_jobs_lock:
             pending_snapshot = [
@@ -18520,13 +19322,16 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         })
 
     def _handle_interpolate_in_use(self, proj_id):
-        if not ffmpeg_path:
-            self._drain_request_body()
-            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
         paths_obj = get_project_paths(proj_id)
         if not paths_obj:
             self._drain_request_body()
             return self.send_json(400, {'error': 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Not available in 9:16 Shorts sub-projects'})
+        if not ffmpeg_path:
+            self._drain_request_body()
+            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
 
         try:
             body = self.read_json_body()
@@ -18633,13 +19438,16 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             return self.send_json(500, {'error': str(exc)})
 
     def _handle_generate_ai_morph(self, proj_id):
-        if not ffmpeg_path:
-            self._drain_request_body()
-            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
         paths_obj = get_project_paths(proj_id)
         if not paths_obj or not os.path.isfile(paths_obj['jsonFile']):
             self._drain_request_body()
             return self.send_json(404 if paths_obj else 400, {'error': 'Project not found' if paths_obj else 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'AI Morph is not available in 9:16 Shorts sub-projects'})
+        if not ffmpeg_path:
+            self._drain_request_body()
+            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
 
         try:
             body = self.read_json_body() or {}
@@ -18696,13 +19504,16 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             return self.send_json(500, {'error': str(exc)})
 
     def _handle_promote_ai_morph(self, proj_id):
-        if not ffmpeg_path:
-            self._drain_request_body()
-            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
         paths_obj = get_project_paths(proj_id)
         if not paths_obj or not os.path.isfile(paths_obj['jsonFile']):
             self._drain_request_body()
             return self.send_json(404 if paths_obj else 400, {'error': 'Project not found' if paths_obj else 'Invalid project id'})
+        if paths_obj.get('isShort'):
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'AI Morph is not available in 9:16 Shorts sub-projects'})
+        if not ffmpeg_path:
+            self._drain_request_body()
+            return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
 
         tmp_dest = None
         try:

@@ -219,6 +219,13 @@
     selectedFilterId: null,
     selectedTextId: null,
     expandedPreviewActive: false,
+    shortsCountForMain: 0,
+    shortCreateScope: 'full',
+    shortSafeZoneVisible: false,
+    pendingDeleteShort: null,
+    lastShortBackdropKey: null,
+    lastShortMiniFrameKey: null,
+    sfStageDrag: null,
     interpQueueOpen: false,
     interpQueueStarting: false,
     interpBatchCancelling: false,
@@ -380,6 +387,65 @@
     projectFpsBtn: document.getElementById('projectFpsBtn'),
     projectFpsBadgeText: document.getElementById('projectFpsBadgeText'),
     projectsBtn: document.getElementById('projectsBtn'),
+    shortsNavBtn: document.getElementById('shortsNavBtn'),
+    shortsNavIcon: document.getElementById('shortsNavIcon'),
+    shortsNavLabel: document.getElementById('shortsNavLabel'),
+    shortRecoverMainBtn: document.getElementById('shortRecoverMainBtn'),
+    shortDurationPill: document.getElementById('shortDurationPill'),
+    shortSafeZoneBtn: document.getElementById('shortSafeZoneBtn'),
+    shortBgSolid: document.getElementById('shortBgSolid'),
+    shortBgBlurCanvas: document.getElementById('shortBgBlurCanvas'),
+    previewShortSafeZone: document.getElementById('previewShortSafeZone'),
+    shortFramingPanel: document.getElementById('shortFramingPanel'),
+    sfResetBtn: document.getElementById('sfResetBtn'),
+    sfClipTargetLabel: document.getElementById('sfClipTargetLabel'),
+    sfMiniCropWrap: document.getElementById('sfMiniCropWrap'),
+    sfMiniCropCanvas: document.getElementById('sfMiniCropCanvas'),
+    sfMiniCropBox: document.getElementById('sfMiniCropBox'),
+    sfPositionGroup: document.getElementById('sfPositionGroup'),
+    sfCropXGroup: document.getElementById('sfCropXGroup'),
+    sfCropXSlider: document.getElementById('sfCropXSlider'),
+    sfCropXVal: document.getElementById('sfCropXVal'),
+    sfSmoothPanCb: document.getElementById('sfSmoothPanCb'),
+    sfEndCropXRow: document.getElementById('sfEndCropXRow'),
+    sfEndCropXSlider: document.getElementById('sfEndCropXSlider'),
+    sfEndCropXVal: document.getElementById('sfEndCropXVal'),
+    sfZoomGroup: document.getElementById('sfZoomGroup'),
+    sfZoomSlider: document.getElementById('sfZoomSlider'),
+    sfZoomVal: document.getElementById('sfZoomVal'),
+    sfOffsetYSlider: document.getElementById('sfOffsetYSlider'),
+    sfOffsetYVal: document.getElementById('sfOffsetYVal'),
+    sfBgGroup: document.getElementById('sfBgGroup'),
+    sfSolidControls: document.getElementById('sfSolidControls'),
+    sfBgColorInput: document.getElementById('sfBgColorInput'),
+    sfBlurControls: document.getElementById('sfBlurControls'),
+    sfBlurSlider: document.getElementById('sfBlurSlider'),
+    sfBlurVal: document.getElementById('sfBlurVal'),
+    sfBgDimSlider: document.getElementById('sfBgDimSlider'),
+    sfBgDimVal: document.getElementById('sfBgDimVal'),
+    sfInsetBorderCb: document.getElementById('sfInsetBorderCb'),
+    sfApplyAllBtn: document.getElementById('sfApplyAllBtn'),
+    shortsManagerModal: document.getElementById('shortsManagerModal'),
+    closeShortsManagerBtn: document.getElementById('closeShortsManagerBtn'),
+    newShortNameInput: document.getElementById('newShortNameInput'),
+    createShortBtn: document.getElementById('createShortBtn'),
+    shortScopeFullBtn: document.getElementById('shortScopeFullBtn'),
+    shortScopeSelectedBtn: document.getElementById('shortScopeSelectedBtn'),
+    newShortKeepTextsCb: document.getElementById('newShortKeepTextsCb'),
+    shortsModalCountPill: document.getElementById('shortsModalCountPill'),
+    shortsManagerList: document.getElementById('shortsManagerList'),
+    doneShortsManagerBtn: document.getElementById('doneShortsManagerBtn'),
+    deleteShortModal: document.getElementById('deleteShortModal'),
+    closeDeleteShortModalBtn: document.getElementById('closeDeleteShortModalBtn'),
+    deleteShortMessage: document.getElementById('deleteShortMessage'),
+    deleteShortConfirmInput: document.getElementById('deleteShortConfirmInput'),
+    cancelDeleteShortBtn: document.getElementById('cancelDeleteShortBtn'),
+    confirmDeleteShortBtn: document.getElementById('confirmDeleteShortBtn'),
+    recoverShortModal: document.getElementById('recoverShortModal'),
+    closeRecoverShortModalBtn: document.getElementById('closeRecoverShortModalBtn'),
+    recoverShortKeepTextsCb: document.getElementById('recoverShortKeepTextsCb'),
+    cancelRecoverShortBtn: document.getElementById('cancelRecoverShortBtn'),
+    confirmRecoverShortBtn: document.getElementById('confirmRecoverShortBtn'),
     saveStatusBadge: document.getElementById('saveStatusBadge'),
     saveStatusIcon: document.getElementById('saveStatusIcon'),
     saveStatusText: document.getElementById('saveStatusText'),
@@ -1751,8 +1817,195 @@
     return AUDIO_FX_PRESET_MAP.get(id) || null;
   }
 
+  const SHORT_DEFAULT_FRAME = {
+    mode: 'full_9x16',
+    position: 'middle',
+    cropX: 50,
+    endCropX: null,
+    zoom: 100,
+    offsetY: 0,
+    bgType: 'blur',
+    bgColor: '#000000',
+    blurStrength: 28,
+    bgDim: 15,
+    insetBorder: true,
+  };
+  const HORIZONTAL_EXPORT_RES_OPTIONS = [
+    { value: '1920x1080', label: '1080p Full HD (16:9 — 1920×1080)' },
+    { value: '1280x720', label: '720p HD (16:9 — 1280×720)' },
+    { value: '2560x1440', label: '2K QHD (16:9 — 2560×1440)' },
+    { value: '3840x2160', label: '4K UHD (16:9 — 3840×2160)' },
+  ];
+  const VERTICAL_EXPORT_RES_OPTIONS = [
+    { value: '1080x1920', label: '1080×1920 Full HD (9:16 Short)' },
+    { value: '720x1280', label: '720×1280 HD (9:16 Short)' },
+    { value: '1440x2560', label: '1440×2560 2K (9:16 Short)' },
+  ];
+
+  function isShortProject(proj = state.project) {
+    return Boolean(proj && proj.isShort);
+  }
+
+  function normalizeShortFrame(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const modeRaw = String(src.mode || 'full_9x16').trim().toLowerCase();
+    const mode = ['full_9x16', 'square_1x1', 'fit_16x9'].includes(modeRaw) ? modeRaw : 'full_9x16';
+    const posRaw = String(src.position || 'middle').trim().toLowerCase();
+    const position = ['top', 'middle', 'bottom'].includes(posRaw) ? posRaw : 'middle';
+    const bgRaw = String(src.bgType || 'blur').trim().toLowerCase();
+    const bgType = ['blur', 'solid'].includes(bgRaw) ? bgRaw : 'blur';
+    const rawCropX = Number(src.cropX);
+    const cropX = Math.round(Math.max(0, Math.min(100, Number.isFinite(rawCropX) ? rawCropX : 50)) * 10) / 10;
+    let endCropX = null;
+    if (src.endCropX !== null && src.endCropX !== undefined && src.endCropX !== '') {
+      const n = Number(src.endCropX);
+      if (Number.isFinite(n)) endCropX = Math.round(Math.max(0, Math.min(100, n)) * 10) / 10;
+    }
+    const rawZoom = Number(src.zoom);
+    const zoom = Math.max(100, Math.min(200, Math.round(Number.isFinite(rawZoom) ? rawZoom : 100)));
+    const rawOffY = Number(src.offsetY);
+    const offsetY = Math.max(-100, Math.min(100, Math.round(Number.isFinite(rawOffY) ? rawOffY : 0)));
+    const rawColor = String(src.bgColor || '#000000').trim();
+    const bgColor = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor.toLowerCase() : '#000000';
+    const rawBlur = Number(src.blurStrength);
+    const blurStrength = Math.max(8, Math.min(60, Math.round(Number.isFinite(rawBlur) ? rawBlur : 28)));
+    const rawDim = Number(src.bgDim);
+    const bgDim = Math.max(0, Math.min(70, Math.round(Number.isFinite(rawDim) ? rawDim : 15)));
+    const insetBorder = src.insetBorder !== false;
+    return { mode, position, cropX, endCropX, zoom, offsetY, bgType, bgColor, blurStrength, bgDim, insetBorder };
+  }
+
+  function cloneShortFrame(raw) {
+    return { ...normalizeShortFrame(raw) };
+  }
+
+  function formatShortDurationClock(totalSec) {
+    const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${m}:${String(rem).padStart(2, '0')}`;
+  }
+
+  function syncShortDurationPill() {
+    if (!el.shortDurationPill) return;
+    const isShort = isShortProject();
+    el.shortDurationPill.classList.toggle('hidden', !isShort);
+    if (!isShort) return;
+    const sec = getTotalTrack1Frames() / FPS;
+    el.shortDurationPill.textContent = `${formatShortDurationClock(sec)} / 1:00`;
+    el.shortDurationPill.classList.toggle('is-ok', sec <= 60.05);
+    el.shortDurationPill.classList.toggle('is-warn', sec > 60.05 && sec <= 180.05);
+    el.shortDurationPill.classList.toggle('is-over', sec > 180.05);
+    el.shortDurationPill.title = sec <= 60.05
+      ? 'Short duration is within 60s target'
+      : sec <= 180.05
+        ? 'Short duration is 1–3 min (fits YouTube Shorts max 3:00)'
+        : 'Short duration exceeds YouTube Shorts 3:00 limit';
+  }
+
+  function syncExportResolutionOptionsForProject() {
+    const sel = el.exportResolutionSelect;
+    if (!sel) return;
+    const isShort = isShortProject();
+    const want = isShort ? VERTICAL_EXPORT_RES_OPTIONS : HORIZONTAL_EXPORT_RES_OPTIONS;
+    const currentOpts = Array.from(sel.options).map((o) => o.value).join(',');
+    const targetOpts = want.map((o) => o.value).join(',');
+    if (currentOpts !== targetOpts) {
+      const prev = sel.value;
+      sel.innerHTML = '';
+      for (const opt of want) {
+        const o = document.createElement('option');
+        o.value = opt.value;
+        o.textContent = opt.label;
+        sel.appendChild(o);
+      }
+      sel.value = want.some((o) => o.value === prev) ? prev : want[0].value;
+    }
+  }
+
+  function clearShortStageOverlays() {
+    if (el.shortBgSolid) el.shortBgSolid.classList.add('hidden');
+    if (el.shortBgBlurCanvas) el.shortBgBlurCanvas.classList.add('hidden');
+    state.lastShortBackdropKey = null;
+    for (const slot of ['A', 'B']) {
+      for (const node of [
+        slot === 'A' ? el.videoPlayerA : el.videoPlayerB,
+        slot === 'A' ? el.imagePlayerA : el.imagePlayerB,
+      ]) {
+        if (!node) continue;
+        node.style.top = '';
+        node.style.left = '';
+        node.style.width = '';
+        node.style.height = '';
+        node.style.objectFit = '';
+        node.style.objectPosition = '';
+        node.style.transformOrigin = '';
+        node.style.clipPath = '';
+        node.classList.remove('is-short-inset-border');
+      }
+    }
+  }
+
+  function syncShortModeUI() {
+    const isShort = isShortProject();
+    if (el.shortsNavBtn) {
+      el.shortsNavBtn.classList.toggle('is-main-return', isShort);
+      if (el.shortsNavIcon) el.shortsNavIcon.textContent = isShort ? 'arrow_back' : 'smartphone';
+      if (el.shortsNavLabel) {
+        el.shortsNavLabel.textContent = isShort
+          ? 'Main'
+          : state.shortsCountForMain > 0
+            ? `Shorts (${state.shortsCountForMain})`
+            : 'Shorts';
+      }
+      el.shortsNavBtn.title = isShort
+        ? `Return to Main Project${state.project?.parentProjectName ? ` (${state.project.parentProjectName})` : ''}`
+        : 'Open or create 9:16 Shorts sub-projects';
+    }
+    if (el.shortRecoverMainBtn) el.shortRecoverMainBtn.classList.toggle('hidden', !isShort);
+    if (el.shortSafeZoneBtn) {
+      el.shortSafeZoneBtn.classList.toggle('hidden', !isShort);
+      el.shortSafeZoneBtn.classList.toggle('active', isShort && state.shortSafeZoneVisible);
+    }
+    if (el.previewShortSafeZone) {
+      el.previewShortSafeZone.classList.toggle('hidden', !isShort || !state.shortSafeZoneVisible);
+    }
+    if (el.shortFramingPanel) el.shortFramingPanel.classList.toggle('hidden', !isShort);
+    if (el.previewStage) el.previewStage.classList.toggle('is-short-9x16', isShort);
+
+    // Hide Main-only controls inside Short sub-projects
+    if (el.projectFpsBtn) el.projectFpsBtn.classList.toggle('hidden', isShort);
+    if (el.cleanProjectBtn) el.cleanProjectBtn.classList.toggle('hidden', isShort);
+    if (el.verifySourcesBtn) el.verifySourcesBtn.classList.toggle('hidden', isShort);
+    if (el.addFromDiskBtn) el.addFromDiskBtn.classList.toggle('hidden', isShort);
+    if (el.finderDropZone) el.finderDropZone.classList.toggle('hidden', isShort);
+    if (isShort) {
+      if (el.interpStatusBadge) el.interpStatusBadge.classList.add('hidden');
+      if (el.scale2kStatusBadge) el.scale2kStatusBadge.classList.add('hidden');
+    } else {
+      clearShortStageOverlays();
+    }
+
+    const wantW = isShort ? 1080 : 1920;
+    const wantH = isShort ? 1920 : 1080;
+    for (const c of [el.previewTextUnderCanvas, el.previewTextOverCanvas]) {
+      if (c && (c.width !== wantW || c.height !== wantH)) {
+        c.width = wantW;
+        c.height = wantH;
+      }
+    }
+    state.lastTextRenderKey = null;
+    state.lastShortMiniFrameKey = null;
+    syncShortDurationPill();
+    syncExportResolutionOptionsForProject();
+  }
+
   function normalizeProjectModel(project) {
     if (!project || typeof project !== 'object') return project;
+    project.isShort = Boolean(project.isShort);
+    if (project.isShort) {
+      project.aspectRatio = '9:16';
+    }
     if (!project.tracks || typeof project.tracks !== 'object') {
       project.tracks = { track1: [], track0: [], track2: [], track3: [], track4: [] };
     }
@@ -1763,6 +2016,7 @@
             mirrored: Boolean(c.mirrored),
             ...normalizeClipColorFields(c),
           };
+          if (project.isShort) next.shortFrame = normalizeShortFrame(c?.shortFrame);
           const gid = typeof c?.lockGroupId === 'string' ? c.lockGroupId.trim() : '';
           if (gid) next.lockGroupId = gid;
           else delete next.lockGroupId;
@@ -3381,6 +3635,21 @@
   }
 
   function getProject48ExportReadiness() {
+    if (isShortProject()) {
+      return {
+        is48Project: false,
+        projectEngine: 'ffmpeg',
+        ready: true,
+        convertingCount: 0,
+        unconvertedCount: 0,
+        keep24Count: 0,
+        forcedRifeCount: 0,
+        forcedFfmpegCount: 0,
+        totalVideoClips: (state.project?.tracks?.track1 || []).length,
+        missingRife: false,
+        convertingPercent: 0,
+      };
+    }
     const is48Project = getProjectTargetFps() === 48;
     const projectEngine = getProjectInterpEngine();
     const t1Clips = state.project?.tracks?.track1 || [];
@@ -3783,9 +4052,11 @@
         : 'Project set to 24 fps (Standard) — Click to configure 48 fps interpolation';
     }
     if (el.exportModalBtn) {
-      el.exportModalBtn.title = fps === 48
-        ? `One-click Export (1080p • 48 fps ${engLabel} • H.264 • 192k AAC)`
-        : 'One-click Export (1080p • 24 fps • H.264 • High Quality • 192k AAC)';
+      el.exportModalBtn.title = isShortProject()
+        ? 'One-click Export (9:16 1080×1920 • H.264 • High Quality • 192k AAC)'
+        : fps === 48
+          ? `One-click Export (1080p • 48 fps ${engLabel} • H.264 • 192k AAC)`
+          : 'One-click Export (1080p • 24 fps • H.264 • High Quality • 192k AAC)';
     }
     if (el.interpStatusBadge && el.interpStatusText) {
       const jobs = Array.from(state.activeInterpolations.values()).filter(
@@ -4264,6 +4535,7 @@
   }
 
   async function handleNewVideoAddedToTimeline(src, clip) {
+    if (isShortProject()) return;
     if (!state.project || !src || !clip || src.missing || src.mediaType !== 'video' || isImageSource(src)) {
       return;
     }
@@ -4676,6 +4948,10 @@
 
     repackTrack1({ syncAvLockedAudio: false });
     el.activeProjectName.textContent = project.name;
+    if (!state.project.isShort) {
+      state.shortsCountForMain = 0;
+    }
+    syncShortModeUI();
     syncProjectFpsUI();
     syncToolbarToggles();
     syncTrackMuteUI();
@@ -4688,8 +4964,11 @@
     renderTimelineAndInspector();
     syncAudioPool();
     syncPreviewAtCurrentFrame();
-    resumeProjectInterpolations();
-    scheduleStaleAiMorphRegens();
+    if (!state.project.isShort) {
+      resumeProjectInterpolations();
+      scheduleStaleAiMorphRegens();
+      refreshShortsCountForMain(state.project.id);
+    }
     state.activeReversals.clear();
     state.reverseBatchCompletedCount = 0;
     syncReverseStatusBadgeUI();
@@ -4706,7 +4985,275 @@
     state.scale2kBatchCancelling = false;
     syncScale2kStatusBadgeUI();
     ensureReversedVideoForClips((state.project.tracks?.track1 || []).filter((c) => c && c.reversed));
-    resumeProjectScale2kJobs();
+    if (!state.project.isShort) {
+      resumeProjectScale2kJobs();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 9:16 Shorts Sub-Projects Management
+  // -------------------------------------------------------------------------
+  async function refreshShortsCountForMain(mainId) {
+    if (!mainId) return;
+    try {
+      const data = await apiJson(`/api/projects/${encodeURIComponent(mainId)}/shorts`);
+      if (state.project && !state.project.isShort && state.project.id === mainId) {
+        state.shortsCountForMain = Array.isArray(data.shorts) ? data.shorts.length : 0;
+        syncShortModeUI();
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function closeShortsManagerModal() {
+    el.shortsManagerModal?.classList.add('hidden');
+  }
+
+  function syncShortCreateScopeUI() {
+    const selIds = getSelectedTrack1ClipIds();
+    const selCount = selIds.length;
+    if (el.shortScopeSelectedBtn) {
+      el.shortScopeSelectedBtn.textContent = `Selected Clips (${selCount})`;
+      el.shortScopeSelectedBtn.disabled = selCount === 0;
+    }
+    if (selCount === 0 && state.shortCreateScope === 'selected') {
+      state.shortCreateScope = 'full';
+    }
+    el.shortScopeFullBtn?.classList.toggle('active', state.shortCreateScope === 'full');
+    el.shortScopeSelectedBtn?.classList.toggle('active', state.shortCreateScope === 'selected');
+  }
+
+  function renderShortsManagerList(shorts) {
+    if (!el.shortsManagerList) return;
+    el.shortsManagerList.innerHTML = '';
+    const list = Array.isArray(shorts) ? shorts : [];
+    state.shortsCountForMain = list.length;
+    if (el.shortsModalCountPill) el.shortsModalCountPill.textContent = String(list.length);
+    if (!isShortProject()) syncShortModeUI();
+    if (list.length === 0) {
+      el.shortsManagerList.innerHTML = '<div class="empty-hint">No 9:16 Shorts yet. Create one above from the full timeline or selected clips.</div>';
+      return;
+    }
+    for (const s of list) {
+      const row = document.createElement('div');
+      row.className = 'short-row';
+      const main = document.createElement('div');
+      main.className = 'short-row-main';
+      const nameBtn = document.createElement('button');
+      nameBtn.type = 'button';
+      nameBtn.className = 'short-row-name';
+      nameBtn.textContent = s.name;
+      nameBtn.title = `Open Short "${s.name}"`;
+      nameBtn.onclick = async () => {
+        closeShortsManagerModal();
+        await loadProject(s.id);
+      };
+      const meta = document.createElement('div');
+      meta.className = 'short-row-meta';
+      const clipWord = s.clipCount === 1 ? 'clip' : 'clips';
+      const modStr = s.updatedAt ? new Date(s.updatedAt).toLocaleString() : '';
+      meta.textContent = `${formatShortDurationClock(s.durationSec)} • ${s.clipCount} ${clipWord}${s.diskBytes ? ` • ${formatBytes(s.diskBytes)}` : ''}${modStr ? ` • ${modStr}` : ''}`;
+      main.append(nameBtn, meta);
+
+      const acts = document.createElement('div');
+      acts.className = 'short-row-actions';
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn btn-tonal btn-xs';
+      openBtn.textContent = 'Open';
+      openBtn.onclick = async () => {
+        closeShortsManagerModal();
+        await loadProject(s.id);
+      };
+      const dupBtn = document.createElement('button');
+      dupBtn.type = 'button';
+      dupBtn.className = 'btn btn-outlined btn-xs';
+      dupBtn.title = 'Duplicate Short';
+      dupBtn.innerHTML = '<span class="material-symbols-rounded">content_copy</span>';
+      dupBtn.onclick = async () => {
+        try {
+          await apiJson(`/api/projects/${encodeURIComponent(s.id)}/duplicate`, { method: 'POST' });
+          showToast(`Duplicated Short "${s.name}"`, 'success');
+          await refreshShortsManagerModalList();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+      const renBtn = document.createElement('button');
+      renBtn.type = 'button';
+      renBtn.className = 'btn btn-outlined btn-xs';
+      renBtn.title = 'Rename Short';
+      renBtn.innerHTML = '<span class="material-symbols-rounded">edit</span>';
+      renBtn.onclick = async () => {
+        const next = window.prompt('Rename Short:', s.name);
+        if (!next || !next.trim()) return;
+        try {
+          await apiJson(`/api/projects/${encodeURIComponent(s.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: next.trim() }),
+          });
+          showToast(`Renamed Short to "${next.trim()}"`, 'success');
+          await refreshShortsManagerModalList();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-outlined btn-xs';
+      delBtn.style.color = 'var(--accent-red)';
+      delBtn.title = 'Delete Short';
+      delBtn.innerHTML = '<span class="material-symbols-rounded">delete</span>';
+      delBtn.onclick = () => openDeleteShortModal(s);
+      acts.append(openBtn, dupBtn, renBtn, delBtn);
+      row.append(main, acts);
+      el.shortsManagerList.appendChild(row);
+    }
+  }
+
+  async function refreshShortsManagerModalList() {
+    if (!state.project || isShortProject()) return;
+    if (el.shortsManagerList) {
+      el.shortsManagerList.innerHTML = '<div class="empty-hint">Loading Shorts...</div>';
+    }
+    try {
+      const data = await apiJson(`/api/projects/${encodeURIComponent(state.project.id)}/shorts`);
+      renderShortsManagerList(data.shorts || []);
+    } catch (err) {
+      if (el.shortsManagerList) {
+        el.shortsManagerList.innerHTML = `<div class="empty-hint">Failed to load Shorts: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+  }
+
+  async function openShortsManagerModal() {
+    if (!state.project || isShortProject()) return;
+    if (el.newShortNameInput) el.newShortNameInput.value = '';
+    if (el.newShortKeepTextsCb) el.newShortKeepTextsCb.checked = false;
+    state.shortCreateScope = 'full';
+    syncShortCreateScopeUI();
+    el.shortsManagerModal?.classList.remove('hidden');
+    await refreshShortsManagerModalList();
+  }
+
+  async function createShortProject() {
+    if (!state.project || isShortProject()) return;
+    const rawName = (el.newShortNameInput?.value || '').trim();
+    const scope = state.shortCreateScope === 'selected' ? 'selected' : 'full';
+    const selectedClipIds = scope === 'selected' ? getSelectedTrack1ClipIds() : [];
+    if (scope === 'selected' && selectedClipIds.length === 0) {
+      showToast('Select at least one video clip on Track 1 first.', 'warn');
+      return;
+    }
+    const keepTexts = Boolean(el.newShortKeepTextsCb?.checked);
+    if (el.createShortBtn) el.createShortBtn.disabled = true;
+    try {
+      const res = await apiJson(`/api/projects/${encodeURIComponent(state.project.id)}/shorts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: rawName, scope, selectedClipIds, keepTexts }),
+      });
+      const createdId = res?.short?.id || res?.project?.id;
+      showToast(`Created 9:16 Short "${res?.short?.name || rawName || 'Short'}"`, 'success');
+      closeShortsManagerModal();
+      if (createdId) {
+        await loadProject(createdId);
+      } else {
+        await refreshShortsManagerModalList();
+      }
+    } catch (err) {
+      showToast(`Could not create Short: ${err.message}`, 'error');
+    } finally {
+      if (el.createShortBtn) el.createShortBtn.disabled = false;
+    }
+  }
+
+  function openDeleteShortModal(shortSummary) {
+    if (!shortSummary || !el.deleteShortModal) return;
+    state.pendingDeleteShort = shortSummary;
+    if (el.deleteShortMessage) {
+      el.deleteShortMessage.textContent = `Permanently delete Short "${shortSummary.name}" and its exports? Your Main Project and original media files will NOT be touched.`;
+    }
+    if (el.deleteShortConfirmInput) {
+      el.deleteShortConfirmInput.value = '';
+    }
+    if (el.confirmDeleteShortBtn) el.confirmDeleteShortBtn.disabled = true;
+    el.deleteShortModal.classList.remove('hidden');
+    setTimeout(() => el.deleteShortConfirmInput?.focus(), 40);
+  }
+
+  function closeDeleteShortModal() {
+    state.pendingDeleteShort = null;
+    el.deleteShortModal?.classList.add('hidden');
+  }
+
+  async function confirmDeleteShort() {
+    const target = state.pendingDeleteShort;
+    if (!target) return;
+    const typed = (el.deleteShortConfirmInput?.value || '').trim();
+    if (typed !== 'Delete') return;
+    if (el.confirmDeleteShortBtn) el.confirmDeleteShortBtn.disabled = true;
+    try {
+      await apiJson(`/api/projects/${encodeURIComponent(target.id)}`, {
+        method: 'DELETE',
+        headers: { 'X-gCut-Confirm-Delete': 'Delete' },
+      });
+      closeDeleteShortModal();
+      showToast(`Deleted Short "${target.name}"`, 'success');
+      await refreshShortsManagerModalList();
+    } catch (err) {
+      showToast(`Could not delete Short: ${err.message}`, 'error');
+      if (el.confirmDeleteShortBtn) {
+        el.confirmDeleteShortBtn.disabled = (el.deleteShortConfirmInput?.value || '').trim() !== 'Delete';
+      }
+    }
+  }
+
+  function openRecoverShortModal() {
+    if (!state.project || !isShortProject()) return;
+    if (el.recoverShortKeepTextsCb) el.recoverShortKeepTextsCb.checked = false;
+    el.recoverShortModal?.classList.remove('hidden');
+  }
+
+  function closeRecoverShortModal() {
+    el.recoverShortModal?.classList.add('hidden');
+  }
+
+  async function confirmRecoverShortFromMain() {
+    if (!state.project || !isShortProject()) return;
+    const keepTexts = Boolean(el.recoverShortKeepTextsCb?.checked);
+    if (el.confirmRecoverShortBtn) el.confirmRecoverShortBtn.disabled = true;
+    try {
+      const res = await apiJson(`/api/projects/${encodeURIComponent(state.project.id)}/recover-from-main`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keepTexts }),
+      });
+      closeRecoverShortModal();
+      if (res?.project) {
+        state.project = normalizeProjectModel(res.project);
+        state.selectedClip = null;
+        state.selectedTrack1ClipIds = [];
+        state.selectedAudioClipIds = [];
+        state.selectedFilterId = null;
+        state.selectedTextId = null;
+        state.playheadFrame = 0;
+        repackTrack1({ syncAvLockedAudio: false });
+        await preloadMissingPeaks();
+        fitTimelineToProject();
+        renderTimelineAndInspector();
+        syncAudioPool();
+        syncPreviewAtCurrentFrame();
+        setSaveBadge('saved');
+      }
+      showToast('Short timeline recovered from Main Project (reset to 9:16 Full Middle).', 'success');
+    } catch (err) {
+      showToast(`Recover failed: ${err.message}`, 'error');
+    } finally {
+      if (el.confirmRecoverShortBtn) el.confirmRecoverShortBtn.disabled = false;
+    }
   }
 
   function normalizeClientTag(rawTag) {
@@ -5018,6 +5565,14 @@
         closeProjectsModal();
       };
       header.appendChild(nameBtn);
+      const shortsCnt = Number(proj.shortsCount) || 0;
+      if (shortsCnt > 0) {
+        const sBadge = document.createElement('span');
+        sBadge.className = 'project-shorts-badge';
+        sBadge.title = `${shortsCnt} 9:16 Short sub-project${shortsCnt === 1 ? '' : 's'}`;
+        sBadge.textContent = `${shortsCnt} Short${shortsCnt === 1 ? '' : 's'}`;
+        header.appendChild(sBadge);
+      }
 
       // Line 2: Modified, length, number of clips, disk usage
       const metaLine = document.createElement('div');
@@ -6350,7 +6905,7 @@
       meta.append(nameEl, badges);
       card.append(thumbBox, meta);
 
-      if (src.missing) {
+      if (src.missing && !isShortProject()) {
         const relinkBtn = document.createElement('button');
         relinkBtn.className = 'btn btn-tonal btn-sm';
         relinkBtn.textContent = 'Relocate...';
@@ -6377,7 +6932,7 @@
         card.appendChild(mastBtn);
       }
 
-      if (!inUse) {
+      if (!inUse && !isShortProject()) {
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'source-delete-btn';
@@ -6399,6 +6954,10 @@
 
   async function uploadFinderFiles(fileList) {
     if (!state.project) return;
+    if (isShortProject()) {
+      showToast('Add sources in the Main Project — Shorts share the Main media bin.', 'warn');
+      return;
+    }
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
@@ -6674,6 +7233,10 @@
   }
 
   function openFsBrowser(mode = 'link', relinkSourceId = null, toolSlot = null) {
+    if ((mode === 'link' || mode === 'relink') && isShortProject()) {
+      showToast('Link or relink sources in the Main Project — Shorts share the Main media bin.', 'warn');
+      return;
+    }
     state.fsMode = mode;
     state.relinkSourceId = relinkSourceId;
     state.fsToolSlot = toolSlot;
@@ -7422,7 +7985,7 @@
   }
 
   function makeFreshTrack1Clip(src, timelineStartFrame = 0) {
-    return {
+    const base = {
       id: makeClipId(),
       sourceId: src.id,
       inFrame: 0,
@@ -7436,6 +7999,8 @@
       fadeInSec: 0.0,
       fadeOutSec: 0.0,
     };
+    if (isShortProject()) base.shortFrame = cloneShortFrame(null);
+    return base;
   }
 
   function insertSourceRelativeToTrack1Clip(targetClipId, sourceId, position) {
@@ -10384,6 +10949,7 @@
     }
     if (force || state.lastUiTotalFrames !== totalFrames) {
       el.totalTimecode.textContent = framesToTimecode(totalFrames);
+      if (isShortProject()) syncShortDurationPill();
     }
     state.lastUiPlayheadFrame = state.playheadFrame;
     state.lastUiPxPerFrame = state.pxPerFrame;
@@ -11528,7 +12094,11 @@
     const maxMorphRamp = getMaxRampFrames(clipA, clipB, 'ai_morph');
     const canMorph = canUseTransitionType('ai_morph', durA, durB, maxMorphRamp);
     const defMorphR = getDefaultTransitionRampFrames('ai_morph', Math.max(2, maxMorphRamp));
-    if (el.transOptAiMorphBtn) el.transOptAiMorphBtn.disabled = !canMorph;
+    if (el.transOptAiMorphBtn) {
+      const hideMorph = isShortProject();
+      el.transOptAiMorphBtn.classList.toggle('hidden', hideMorph);
+      el.transOptAiMorphBtn.disabled = hideMorph || !canMorph;
+    }
     if (el.transOptAiMorphHint) {
       const fpsNote = getProjectTargetFps() === 48 ? ' (choose frames & engine)' : '';
       el.transOptAiMorphHint.textContent = canMorph
@@ -14112,7 +14682,7 @@
     if (!el.previewStage) return { left: 0, top: 0, width: 1, height: 1, stageW: 1, stageH: 1 };
     const sw = el.previewStage.clientWidth || 1;
     const sh = el.previewStage.clientHeight || 1;
-    const targetAspect = 16 / 9;
+    const targetAspect = isShortProject() ? 9 / 16 : 16 / 9;
     const stageAspect = sw / sh;
     let w = sw, h = sh, left = 0, top = 0;
     if (stageAspect > targetAspect) {
@@ -14204,8 +14774,10 @@
       : null;
     if (el.previewTextSelectionBox && selBounds) {
       const fit = getFittedStageRect();
-      const sx = fit.width / 1920;
-      const sy = fit.height / 1080;
+      const canvasW = el.previewTextOverCanvas?.width || (isShortProject() ? 1080 : 1920);
+      const canvasH = el.previewTextOverCanvas?.height || (isShortProject() ? 1920 : 1080);
+      const sx = fit.width / canvasW;
+      const sy = fit.height / canvasH;
       el.previewTextSelectionBox.style.left = `${fit.left + selBounds.x * sx}px`;
       el.previewTextSelectionBox.style.top = `${fit.top + selBounds.y * sy}px`;
       el.previewTextSelectionBox.style.width = `${Math.max(12, selBounds.w * sx)}px`;
@@ -14758,7 +15330,270 @@
     updatePlayheadUI();
     renderInspector();
     renderColorGradingPanel();
+    renderShortFramingPanel();
+    if (isShortProject()) syncShortDurationPill();
     renderSourcesList();
+  }
+
+  // -------------------------------------------------------------------------
+  // 9:16 Shorts Framing Controls & Live Preview
+  // -------------------------------------------------------------------------
+  function getShortClipFrameProgress(clip, frameOverride = null) {
+    if (!clip) return 0;
+    const dur = Math.max(1, getClipDurationFrames(clip, 'track1'));
+    if (dur <= 1) return 0;
+    const f = frameOverride !== null ? frameOverride : state.playheadFrame;
+    const rel = f - (clip.timelineStartFrame || 0);
+    return Math.max(0, Math.min(1, rel / (dur - 1)));
+  }
+
+  function getShortClipCropXAtProgress(sf, prog) {
+    const startX = Number.isFinite(Number(sf?.cropX)) ? Number(sf.cropX) : 50;
+    if (sf && sf.endCropX !== null && sf.endCropX !== undefined && Number.isFinite(Number(sf.endCropX))) {
+      const endX = Number(sf.endCropX);
+      return startX + (endX - startX) * Math.max(0, Math.min(1, Number(prog) || 0));
+    }
+    return startX;
+  }
+
+  function applyShortFrameToSlot(slot, clip, extraTransform = '', extraBlur = '') {
+    const player = getSlotMediaEl(slot);
+    if (!player) return null;
+    if (!isShortProject() || !clip) {
+      player.style.top = '';
+      player.style.left = '';
+      player.style.width = '';
+      player.style.height = '';
+      player.style.objectFit = '';
+      player.style.objectPosition = '';
+      player.style.transformOrigin = '';
+      player.style.clipPath = '';
+      player.classList.remove('is-short-inset-border');
+      return { zoomTransform: '', extraTransform, extraBlur };
+    }
+    const sf = normalizeShortFrame(clip.shortFrame);
+    const prog = getShortClipFrameProgress(clip);
+    const curX = getShortClipCropXAtProgress(sf, prog);
+    const zoomScale = Math.max(1, Math.min(2, sf.zoom / 100));
+    const offY = Math.max(-100, Math.min(100, sf.offsetY));
+    const posY = Math.max(0, Math.min(100, 50 + offY * 0.5));
+
+    player.style.left = '0';
+    player.style.width = '100%';
+    if (sf.mode === 'square_1x1') {
+      player.style.height = '56.25%';
+      player.style.top = sf.position === 'top' ? '0' : sf.position === 'bottom' ? '43.75%' : '21.875%';
+      player.style.objectFit = 'cover';
+      player.style.objectPosition = `${curX.toFixed(1)}% ${posY.toFixed(1)}%`;
+      player.classList.toggle('is-short-inset-border', Boolean(sf.insetBorder));
+    } else if (sf.mode === 'fit_16x9') {
+      player.style.height = '31.64%';
+      player.style.top = sf.position === 'top' ? '0' : sf.position === 'bottom' ? '68.36%' : '34.18%';
+      player.style.objectFit = zoomScale > 1.001 ? 'cover' : 'contain';
+      player.style.objectPosition = `${curX.toFixed(1)}% ${posY.toFixed(1)}%`;
+      player.classList.toggle('is-short-inset-border', Boolean(sf.insetBorder));
+    } else {
+      player.style.top = '0';
+      player.style.height = '100%';
+      player.style.objectFit = 'cover';
+      player.style.objectPosition = `${curX.toFixed(1)}% ${posY.toFixed(1)}%`;
+      player.classList.remove('is-short-inset-border');
+    }
+
+    player.style.transformOrigin = '50% 50%';
+    if (zoomScale > 1.001) {
+      const originX = Math.max(0, Math.min(100, curX));
+      const originY = posY;
+      const keep = 1 - 1 / zoomScale;
+      const rawL = keep * originX;
+      const rawR = keep * (100 - originX);
+      const l = (clip.mirrored ? rawR : rawL).toFixed(2);
+      const r = (clip.mirrored ? rawL : rawR).toFixed(2);
+      const t = (keep * originY).toFixed(2);
+      const b = (keep * (100 - originY)).toFixed(2);
+      const tx = ((50 - originX) * (zoomScale - 1)).toFixed(2);
+      const ty = ((50 - originY) * (zoomScale - 1)).toFixed(2);
+      player.style.clipPath = `inset(${t}% ${r}% ${b}% ${l}%)`;
+      return { zoomTransform: `translate(${tx}%, ${ty}%) scale(${zoomScale.toFixed(3)})`, extraTransform, extraBlur };
+    }
+    player.style.clipPath = '';
+    return { zoomTransform: '', extraTransform, extraBlur };
+  }
+
+  function renderShortBackdropForActiveSlot(clipOverride = null) {
+    if (!el.shortBgSolid || !el.shortBgBlurCanvas) return;
+    if (!isShortProject() || !state.project || state.previewSourceId) {
+      el.shortBgSolid.classList.add('hidden');
+      el.shortBgBlurCanvas.classList.add('hidden');
+      state.lastShortBackdropKey = null;
+      return;
+    }
+    const activeSlot = state.activeVideoSlot;
+    const clip = clipOverride || (state.project.tracks?.track1 || []).find((c) => c && c.id === state.slotState[activeSlot]?.clipId) || null;
+    if (!clip) {
+      el.shortBgSolid.classList.add('hidden');
+      el.shortBgBlurCanvas.classList.add('hidden');
+      state.lastShortBackdropKey = null;
+      return;
+    }
+    const sf = normalizeShortFrame(clip.shortFrame);
+    if (sf.mode === 'full_9x16') {
+      el.shortBgSolid.classList.add('hidden');
+      el.shortBgBlurCanvas.classList.add('hidden');
+      state.lastShortBackdropKey = 'NONE';
+      return;
+    }
+    if (sf.bgType === 'solid') {
+      el.shortBgBlurCanvas.classList.add('hidden');
+      el.shortBgSolid.style.backgroundColor = sf.bgColor;
+      el.shortBgSolid.classList.remove('hidden');
+      state.lastShortBackdropKey = `SOLID:${sf.bgColor}`;
+      return;
+    }
+    el.shortBgSolid.classList.add('hidden');
+    el.shortBgBlurCanvas.classList.remove('hidden');
+    const media = getSlotMediaEl(activeSlot);
+    if (!media) return;
+    const isImg = media.tagName === 'IMG';
+    const mw = isImg ? media.naturalWidth : media.videoWidth;
+    const mh = isImg ? media.naturalHeight : media.videoHeight;
+    if (!mw || !mh || (!isImg && media.readyState < 2)) return;
+    const mediaPos = isImg ? 'img' : Number(media.currentTime || 0).toFixed(2);
+    const key = `BLUR:${clip.id}:${mediaPos}:${sf.blurStrength}:${sf.bgDim}`;
+    if (!state.isPlaying && state.lastShortBackdropKey === key) return;
+    state.lastShortBackdropKey = key;
+
+    const canvas = el.shortBgBlurCanvas;
+    const cw = canvas.width;
+    const ch = canvas.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const scale = Math.max(cw / mw, ch / mh);
+    const dw = mw * scale;
+    const dh = mh * scale;
+    const dx = (cw - dw) * 0.5;
+    const dy = (ch - dh) * 0.5;
+    ctx.save();
+    ctx.clearRect(0, 0, cw, ch);
+    const blurPx = Math.max(2, Math.round(sf.blurStrength * 0.42));
+    ctx.filter = `blur(${blurPx}px)`;
+    ctx.drawImage(media, dx, dy, dw, dh);
+    ctx.restore();
+    if (sf.bgDim > 0) {
+      ctx.fillStyle = `rgba(0,0,0,${(sf.bgDim / 100).toFixed(2)})`;
+      ctx.fillRect(0, 0, cw, ch);
+    }
+  }
+
+  function renderShortMiniCropPreview(clip) {
+    if (!el.sfMiniCropCanvas || !el.sfMiniCropBox || !isShortProject()) return;
+    const sf = normalizeShortFrame(clip?.shortFrame);
+    const prog = getShortClipFrameProgress(clip);
+    const curX = getShortClipCropXAtProgress(sf, prog);
+    const zoomScale = Math.max(1, Math.min(2, sf.zoom / 100));
+    let boxW = 100;
+    if (sf.mode === 'full_9x16') {
+      boxW = (81 / 256) * 100 / zoomScale;
+    } else if (sf.mode === 'square_1x1') {
+      boxW = (9 / 16) * 100 / zoomScale;
+    } else {
+      boxW = 100 / zoomScale;
+    }
+    boxW = Math.max(8, Math.min(100, boxW));
+    const boxLeft = (100 - boxW) * (curX / 100);
+    el.sfMiniCropBox.style.width = `${boxW.toFixed(2)}%`;
+    el.sfMiniCropBox.style.left = `${boxLeft.toFixed(2)}%`;
+
+    const media = getSlotMediaEl(state.activeVideoSlot);
+    const isImg = media && media.tagName === 'IMG';
+    const mw = media ? (isImg ? media.naturalWidth : media.videoWidth) : 0;
+    const mh = media ? (isImg ? media.naturalHeight : media.videoHeight) : 0;
+    if (!media || !mw || !mh || (!isImg && media.readyState < 2)) return;
+    const key = `${clip?.id || ''}:${isImg ? 'img' : Number(media.currentTime || 0).toFixed(2)}`;
+    if (state.lastShortMiniFrameKey === key) return;
+    state.lastShortMiniFrameKey = key;
+    const ctx = el.sfMiniCropCanvas.getContext('2d');
+    if (!ctx) return;
+    const cw = el.sfMiniCropCanvas.width;
+    const ch = el.sfMiniCropCanvas.height;
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.drawImage(media, 0, 0, cw, ch);
+  }
+
+  function renderShortFramingPanel() {
+    if (!el.shortFramingPanel || !isShortProject()) return;
+    const target = getColorGradeTargetClip();
+    const clip = target?.clip || null;
+    const hasClip = Boolean(clip);
+    if (el.sfResetBtn) el.sfResetBtn.disabled = !hasClip;
+    if (el.sfApplyAllBtn) el.sfApplyAllBtn.disabled = !hasClip || (state.project?.tracks?.track1 || []).length <= 1;
+    if (el.sfClipTargetLabel) {
+      el.sfClipTargetLabel.textContent = hasClip
+        ? (target.source?.name || 'Video clip')
+        : 'No video clip';
+    }
+    const panelControls = el.shortFramingPanel.querySelectorAll('button, input');
+    if (!hasClip) {
+      for (const node of panelControls) {
+        if (node !== el.sfResetBtn && node !== el.sfApplyAllBtn) node.disabled = true;
+      }
+      return;
+    }
+    for (const node of panelControls) node.disabled = false;
+    if (el.sfApplyAllBtn) el.sfApplyAllBtn.disabled = (state.project?.tracks?.track1 || []).length <= 1;
+
+    const sf = normalizeShortFrame(clip.shortFrame);
+    el.shortFramingPanel.querySelectorAll('[data-sf-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.sfMode === sf.mode);
+    });
+    el.shortFramingPanel.querySelectorAll('[data-sf-pos]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.sfPos === sf.position);
+    });
+    el.shortFramingPanel.querySelectorAll('[data-sf-bg]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.sfBg === sf.bgType);
+    });
+    if (el.sfPositionGroup) el.sfPositionGroup.classList.toggle('hidden', sf.mode === 'full_9x16');
+    if (el.sfBgGroup) el.sfBgGroup.classList.toggle('hidden', sf.mode === 'full_9x16');
+    if (el.sfCropXGroup) el.sfCropXGroup.classList.toggle('hidden', sf.mode === 'fit_16x9' && sf.zoom <= 100);
+    if (el.sfSolidControls) el.sfSolidControls.classList.toggle('hidden', sf.bgType !== 'solid');
+    if (el.sfBlurControls) el.sfBlurControls.classList.toggle('hidden', sf.bgType !== 'blur');
+
+    if (el.sfCropXSlider) el.sfCropXSlider.value = String(sf.cropX);
+    if (el.sfCropXVal) el.sfCropXVal.textContent = `${Math.round(sf.cropX)}%`;
+    const hasSmooth = sf.endCropX !== null && sf.endCropX !== undefined;
+    if (el.sfSmoothPanCb) el.sfSmoothPanCb.checked = hasSmooth;
+    if (el.sfEndCropXRow) el.sfEndCropXRow.classList.toggle('hidden', !hasSmooth);
+    if (el.sfEndCropXSlider) el.sfEndCropXSlider.value = String(hasSmooth ? sf.endCropX : sf.cropX);
+    if (el.sfEndCropXVal) el.sfEndCropXVal.textContent = `${Math.round(hasSmooth ? sf.endCropX : sf.cropX)}%`;
+    if (el.sfZoomSlider) el.sfZoomSlider.value = String(sf.zoom);
+    if (el.sfZoomVal) el.sfZoomVal.textContent = `${sf.zoom}%`;
+    if (el.sfOffsetYSlider) el.sfOffsetYSlider.value = String(sf.offsetY);
+    if (el.sfOffsetYVal) el.sfOffsetYVal.textContent = String(sf.offsetY);
+    if (el.sfBgColorInput) el.sfBgColorInput.value = sf.bgColor;
+    if (el.sfBlurSlider) el.sfBlurSlider.value = String(sf.blurStrength);
+    if (el.sfBlurVal) el.sfBlurVal.textContent = String(sf.blurStrength);
+    if (el.sfBgDimSlider) el.sfBgDimSlider.value = String(sf.bgDim);
+    if (el.sfBgDimVal) el.sfBgDimVal.textContent = `${sf.bgDim}%`;
+    if (el.sfInsetBorderCb) el.sfInsetBorderCb.checked = Boolean(sf.insetBorder);
+    renderShortMiniCropPreview(clip);
+  }
+
+  function applyShortFrameUpdate(mutator, { pushUndo = false, save = true } = {}) {
+    if (!isShortProject()) return;
+    const target = getColorGradeTargetClip();
+    if (!target?.clip) return;
+    if (pushUndo) pushUndoState();
+    const next = cloneShortFrame(target.clip.shortFrame);
+    mutator(next);
+    target.clip.shortFrame = normalizeShortFrame(next);
+    const activeSlot = state.activeVideoSlot;
+    if (state.slotState[activeSlot]?.clipId === target.clip.id) {
+      applyVideoSlotMirror(activeSlot, target.clip, '', '');
+    }
+    state.lastShortBackdropKey = null;
+    renderShortBackdropForActiveSlot(target.clip);
+    renderShortFramingPanel();
+    if (save) scheduleAutoSave();
   }
 
   function getColorGradeTargetClip() {
@@ -15577,7 +16412,7 @@
     if (el.sourceCtxHeader) {
       el.sourceCtxHeader.textContent = `${src.name} (${w}×${h})`;
     }
-    if (isImg) {
+    if (isImg || isShortProject()) {
       if (el.sourceCtxVersionsSection) el.sourceCtxVersionsSection.classList.add('hidden');
       if (el.sourceCtxVersionsDivider) el.sourceCtxVersionsDivider.classList.add('hidden');
       if (el.sourceCtxVersionsList) el.sourceCtxVersionsList.innerHTML = '';
@@ -15593,16 +16428,17 @@
     if (el.ctxSourceJumpTimelineBtn) {
       el.ctxSourceJumpTimelineBtn.classList.toggle('hidden', !inUse);
     }
+    const hideScale2k = isShortProject();
     if (el.ctxSourceUpscale2kBtn) {
-      el.ctxSourceUpscale2kBtn.classList.toggle('hidden', !canUp);
-      el.ctxSourceUpscale2kBtn.disabled = isBusy;
+      el.ctxSourceUpscale2kBtn.classList.toggle('hidden', hideScale2k || !canUp);
+      el.ctxSourceUpscale2kBtn.disabled = hideScale2k || isBusy;
     }
     if (el.ctxSourceDownscale2kBtn) {
-      el.ctxSourceDownscale2kBtn.classList.toggle('hidden', !canDown);
-      el.ctxSourceDownscale2kBtn.disabled = isBusy;
+      el.ctxSourceDownscale2kBtn.classList.toggle('hidden', hideScale2k || !canDown);
+      el.ctxSourceDownscale2kBtn.disabled = hideScale2k || isBusy;
     }
     if (el.ctxSourceScaleDivider) {
-      el.ctxSourceScaleDivider.classList.toggle('hidden', !inUse || (!canUp && !canDown));
+      el.ctxSourceScaleDivider.classList.toggle('hidden', hideScale2k || !inUse || (!canUp && !canDown));
     }
     el.sourceContextMenu.classList.remove('hidden');
     const menuW = el.sourceContextMenu.offsetWidth || 250;
@@ -16185,7 +17021,7 @@
   }
 
   function openVidMenuPopover(e) {
-    if (!el.vidMenuPopover) return;
+    if (!el.vidMenuPopover || isShortProject()) return;
     closeA0MenuPopover();
     closeFxMenuPopover();
     closeTextMenuPopover();
@@ -16415,17 +17251,24 @@
         ? `Versions for ${src.name}`
         : 'Versions in Project';
     }
-    renderVideoVersionsMenu(
-      el.videoCtxVersionsSection,
-      el.videoCtxVersionsList,
-      el.videoCtxVersionsDivider,
-      src,
-      {
-        clip,
-        clipIds: src ? validFpsTargets.filter((c) => c.sourceId === src.id).map((c) => c.id) : [clip.id],
-        closeMenu: closeVideoClipContextMenu,
-      }
-    );
+    const isShortCtx = isShortProject();
+    if (isShortCtx) {
+      if (el.videoCtxVersionsSection) el.videoCtxVersionsSection.classList.add('hidden');
+      if (el.videoCtxVersionsDivider) el.videoCtxVersionsDivider.classList.add('hidden');
+      if (el.videoCtxVersionsList) el.videoCtxVersionsList.innerHTML = '';
+    } else {
+      renderVideoVersionsMenu(
+        el.videoCtxVersionsSection,
+        el.videoCtxVersionsList,
+        el.videoCtxVersionsDivider,
+        src,
+        {
+          clip,
+          clipIds: src ? validFpsTargets.filter((c) => c.sourceId === src.id).map((c) => c.id) : [clip.id],
+          closeMenu: closeVideoClipContextMenu,
+        }
+      );
+    }
     const allForcedRife = validFpsTargets.length > 0 && validFpsTargets.every((c) => getClipForced48Engine(c) === 'rife');
     const allForcedFfmpeg = validFpsTargets.length > 0 && validFpsTargets.every((c) => getClipForced48Engine(c) === 'ffmpeg');
     const allReadyRife = validFpsTargets.length > 0 && validFpsTargets.every((c) => {
@@ -16454,8 +17297,13 @@
       });
     const suffixCount = fpsTargets.length > 1 ? ` (${fpsTargets.length})` : '';
 
+    const fpsDividerEl = el.ctxForce48RifeBtn?.previousElementSibling;
+    if (fpsDividerEl && fpsDividerEl.classList?.contains('context-menu-divider')) {
+      fpsDividerEl.classList.toggle('hidden', isShortCtx);
+    }
     if (el.ctxForce48RifeBtn) {
-      el.ctxForce48RifeBtn.disabled = validFpsTargets.length === 0 || rifeMissingForTargets;
+      el.ctxForce48RifeBtn.classList.toggle('hidden', isShortCtx);
+      el.ctxForce48RifeBtn.disabled = isShortCtx || validFpsTargets.length === 0 || rifeMissingForTargets;
       if (el.ctxForce48RifeLabel) {
         el.ctxForce48RifeLabel.textContent = rifeBusy
           ? `Force 48p RIFE${suffixCount}…`
@@ -16465,7 +17313,8 @@
       }
     }
     if (el.ctxForce48FfmpegBtn) {
-      el.ctxForce48FfmpegBtn.disabled = validFpsTargets.length === 0;
+      el.ctxForce48FfmpegBtn.classList.toggle('hidden', isShortCtx);
+      el.ctxForce48FfmpegBtn.disabled = isShortCtx || validFpsTargets.length === 0;
       if (el.ctxForce48FfmpegLabel) {
         el.ctxForce48FfmpegLabel.textContent = ffmpegBusy
           ? `Force 48p FFmpeg${suffixCount}…`
@@ -16475,7 +17324,8 @@
       }
     }
     if (el.ctxKeep24Btn) {
-      el.ctxKeep24Btn.disabled = validFpsTargets.length === 0;
+      el.ctxKeep24Btn.classList.toggle('hidden', isShortCtx);
+      el.ctxKeep24Btn.disabled = isShortCtx || validFpsTargets.length === 0;
       if (el.ctxKeep24Label) {
         el.ctxKeep24Label.textContent = allKeep24
           ? `Keep 24p${suffixCount} ✓`
@@ -16483,7 +17333,7 @@
       }
     }
     if (el.ctxReset48DefaultBtn) {
-      el.ctxReset48DefaultBtn.classList.toggle('hidden', !anyForced);
+      el.ctxReset48DefaultBtn.classList.toggle('hidden', isShortCtx || !anyForced);
       if (el.ctxReset48DefaultLabel && anyForced) {
         const defText = getProjectTargetFps() === 48
           ? `48p ${getProjectInterpEngine() === 'rife' ? 'RIFE' : 'FFmpeg'}`
@@ -16495,8 +17345,8 @@
     const srcW = Math.round(Number(src?.width) || 0);
     const srcH = Math.round(Number(src?.height) || 0);
     const alreadyScaled2k = Boolean(src && src.scaled2k && typeof src.scaled2k === 'object');
-    const canUp2k = Boolean(src && !src.missing && src.mediaType === 'video' && !alreadyScaled2k && srcW > 0 && srcH > 0 && srcW < 2560 && srcH < 1440);
-    const canDown2k = Boolean(src && !src.missing && src.mediaType === 'video' && !alreadyScaled2k && (srcW > 2560 || srcH > 1440));
+    const canUp2k = !isShortCtx && Boolean(src && !src.missing && src.mediaType === 'video' && !alreadyScaled2k && srcW > 0 && srcH > 0 && srcW < 2560 && srcH < 1440);
+    const canDown2k = !isShortCtx && Boolean(src && !src.missing && src.mediaType === 'video' && !alreadyScaled2k && (srcW > 2560 || srcH > 1440));
     const scale2kBusy = Boolean(src && state.activeScale2kJobs.get(src.id) && ['queued', 'running'].includes(state.activeScale2kJobs.get(src.id).status));
     if (el.ctxVideoScale2kDivider) el.ctxVideoScale2kDivider.classList.toggle('hidden', !canUp2k && !canDown2k);
     if (el.ctxVideoUpscale2kBtn) {
@@ -17350,6 +18200,13 @@
     updateClipVignetteOverlay(null);
     hideBridgePreviewCanvas();
     hideTextOverlayCanvases();
+    if (!isShortProject()) {
+      clearShortStageOverlays();
+    } else {
+      if (el.shortBgSolid) el.shortBgSolid.classList.add('hidden');
+      if (el.shortBgBlurCanvas) el.shortBgBlurCanvas.classList.add('hidden');
+      state.lastShortBackdropKey = null;
+    }
     state.lastFadeOverlayKey = null;
     if (el.previewTransitionOverlay) {
       el.previewTransitionOverlay.style.opacity = '0';
@@ -17556,8 +18413,10 @@
     const player = getSlotMediaEl(slot);
     if (!player) return;
     const st = state.slotState[slot];
+    const sfInfo = applyShortFrameToSlot(slot, clip, extraTransform, extraBlur);
     const parts = [];
     if (extraTransform) parts.push(extraTransform);
+    if (sfInfo && sfInfo.zoomTransform) parts.push(sfInfo.zoomTransform);
     if (clip && clip.mirrored) parts.push('scaleX(-1)');
     const nextTransform = parts.join(' ');
     const baseFilter = buildClipCssFilter(clip, slot);
@@ -18801,6 +19660,9 @@
     if (el.previewStage) {
       el.previewStage.style.background = '#000000';
     }
+    if (el.shortBgSolid) el.shortBgSolid.classList.add('hidden');
+    if (el.shortBgBlurCanvas) el.shortBgBlurCanvas.classList.add('hidden');
+    state.lastShortBackdropKey = null;
     if (state.lastRenderedColorClipId !== null) {
       renderColorGradingPanel();
     }
@@ -18889,7 +19751,11 @@
       seekVideoSlot(slotB, getSourceSecForClipFrame(clipB, clampedFrame));
 
       setPreviewClipBadge(`${srcA?.name || 'Clip A'} ⇄ ${srcB?.name || 'Clip B'} • ${getTransitionDisplayLabel(type)}`);
-      if (state.lastRenderedColorClipId !== clipA.id) renderColorGradingPanel();
+      if (isShortProject()) renderShortBackdropForActiveSlot(clipA);
+      if (state.lastRenderedColorClipId !== clipA.id) {
+        renderColorGradingPanel();
+        if (isShortProject()) renderShortFramingPanel();
+      }
       return;
     }
 
@@ -19063,7 +19929,14 @@
     }
 
     setPreviewClipBadge(formatClipBadgeText(clip, src));
-    if (state.lastRenderedColorClipId !== clip.id) renderColorGradingPanel();
+    if (state.lastRenderedColorClipId !== clip.id) {
+      renderColorGradingPanel();
+      if (isShortProject()) renderShortFramingPanel();
+    }
+    if (isShortProject()) {
+      renderShortBackdropForActiveSlot(clip);
+      renderShortMiniCropPreview(clip);
+    }
     renderActiveLutPreviewFrame(clip);
   }
 
@@ -19502,6 +20375,10 @@
         }
         if (state.lastRenderedColorClipId !== clip.id) {
           renderColorGradingPanel();
+          if (isShortProject()) renderShortFramingPanel();
+        }
+        if (isShortProject()) {
+          renderShortBackdropForActiveSlot(clip);
         }
         renderActiveLutPreviewFrame(clip);
       } else {
@@ -21861,6 +22738,9 @@
     if (resolution === '1280x720') return '720p';
     if (resolution === '2560x1440') return '2k';
     if (resolution === '3840x2160') return '4k';
+    if (resolution === '720x1280') return '720p_9x16';
+    if (resolution === '1080x1920') return '1080p_9x16';
+    if (resolution === '1440x2560') return '2k_9x16';
     return '1080p';
   }
 
@@ -21931,7 +22811,11 @@
     }
 
     if (el.exportInterpNote && el.exportInterpNoteText) {
-      if (targetFps !== 48) {
+      if (isShortProject()) {
+        el.exportConvert48Btn?.classList.add('hidden');
+        el.exportInterpNote.classList.add('hidden');
+        el.exportInterpNote.classList.remove('warn', 'is-rife');
+      } else if (targetFps !== 48) {
         el.exportConvert48Btn?.classList.add('hidden');
         const forced48Count = readiness.forcedRifeCount + readiness.forcedFfmpegCount;
         if (forced48Count > 0) {
@@ -22131,11 +23015,13 @@
 
     const prefs = loadCustomExportPrefs(state.project.id);
     if (el.exportModalTitle) {
-      el.exportModalTitle.textContent =
-        getProjectTargetFps() === 48
+      el.exportModalTitle.textContent = isShortProject()
+        ? 'Custom Export Settings (9:16 Short)'
+        : getProjectTargetFps() === 48
           ? `Custom Export Settings (48 fps • ${getProjectInterpEngine() === 'rife' ? 'RIFE AI' : 'FFmpeg'})`
           : 'Custom Export Settings (24 fps)';
     }
+    syncExportResolutionOptionsForProject();
     el.exportFormArea?.classList.remove('hidden');
     el.startExportBtn.classList.remove('hidden');
     el.startExportBtn.disabled = false;
@@ -22144,7 +23030,11 @@
     el.exportProgressBar?.classList.remove('cancelled');
     syncExportModalRunningUI(false);
 
-    if (el.exportResolutionSelect) el.exportResolutionSelect.value = prefs.resolution;
+    const allowedRes = Array.from(el.exportResolutionSelect?.options || []).map((o) => o.value);
+    const defaultRes = isShortProject() ? '1080x1920' : '1920x1080';
+    if (el.exportResolutionSelect) {
+      el.exportResolutionSelect.value = allowedRes.includes(prefs.resolution) ? prefs.resolution : defaultRes;
+    }
     if (el.exportCodecSelect) el.exportCodecSelect.value = prefs.codec;
     if (el.exportEncoderModeSelect) el.exportEncoderModeSelect.value = prefs.encoderMode;
     if (el.exportRateControlSelect) el.exportRateControlSelect.value = prefs.rateControlMode;
@@ -22292,9 +23182,10 @@
           )
         : [];
       if (activeTexts.length > 0 && tr) {
-        const resParts = String(exportPayload.resolution || '1920x1080').split('x');
-        const outW = parseInt(resParts[0], 10) || 1920;
-        const outH = parseInt(resParts[1], 10) || 1080;
+        const fallbackRes = isShortProject() ? '1080x1920' : '1920x1080';
+        const resParts = String(exportPayload.resolution || fallbackRes).split('x');
+        const outW = parseInt(resParts[0], 10) || (isShortProject() ? 1080 : 1920);
+        const outH = parseInt(resParts[1], 10) || (isShortProject() ? 1920 : 1080);
         const outFps = state.project.targetFps === 48 ? 48 : 24;
         const hashByTextId = {};
         const clipByHash = new Map();
@@ -22479,9 +23370,11 @@
         'warn'
       );
     }
+    const quickRes = isShortProject() ? '1080x1920' : '1920x1080';
     if (el.exportModalTitle) {
-      el.exportModalTitle.textContent =
-        targetFps === 48
+      el.exportModalTitle.textContent = isShortProject()
+        ? 'Export 9:16 Short (1080×1920 • H.264 • 192k AAC)'
+        : targetFps === 48
           ? `Export Final gCut-W Video (1080p • 48 fps ${interpolationEngine === 'rife' ? 'RIFE' : 'FFmpeg'} • H.264)`
           : 'Export Final gCut-W Video (1080p • H.264 • 192k AAC)';
     }
@@ -22490,13 +23383,13 @@
     el.exportModal.classList.remove('hidden');
 
     runExportJob({
-      resolution: '1920x1080',
+      resolution: quickRes,
       codec: 'h264',
       encoderMode: 'hardware',
       rateControlMode: 'preset',
       quality: 'high',
       audioBitrate: '192k',
-      filename: buildDefaultExportFilename('1920x1080', 'h264', targetFps),
+      filename: buildDefaultExportFilename(quickRes, 'h264', targetFps),
     });
   }
 
@@ -22787,7 +23680,18 @@
           st.frameReady = true;
         }
         completePausedSwap();
-        if (slot === state.activeVideoSlot) renderActiveLutPreviewFrame();
+        if (slot === state.activeVideoSlot) {
+          renderActiveLutPreviewFrame();
+          if (isShortProject()) {
+            state.lastShortBackdropKey = null;
+            state.lastShortMiniFrameKey = null;
+            const actClip = (state.project?.tracks?.track1 || []).find((c) => c && c.id === st.clipId) || null;
+            if (actClip) {
+              renderShortBackdropForActiveSlot(actClip);
+              renderShortMiniCropPreview(actClip);
+            }
+          }
+        }
       };
       player.addEventListener('loadeddata', onFrameReadyEvent);
       player.addEventListener('canplay', onFrameReadyEvent);
@@ -22934,6 +23838,168 @@
 
     el.projectsBtn.onclick = openProjectsModal;
     el.closeProjectsModalBtn.onclick = closeProjectsModal;
+
+    // 9:16 Shorts navigation, modals & framing controls
+    if (el.shortsNavBtn) {
+      el.shortsNavBtn.onclick = async () => {
+        if (!state.project) return;
+        if (isShortProject()) {
+          const parentId = state.project.parentProjectId;
+          if (parentId) await loadProject(parentId);
+        } else {
+          await openShortsManagerModal();
+        }
+      };
+    }
+    if (el.shortRecoverMainBtn) el.shortRecoverMainBtn.onclick = openRecoverShortModal;
+    if (el.shortSafeZoneBtn) {
+      el.shortSafeZoneBtn.onclick = () => {
+        state.shortSafeZoneVisible = !state.shortSafeZoneVisible;
+        syncShortModeUI();
+      };
+    }
+    if (el.closeShortsManagerBtn) el.closeShortsManagerBtn.onclick = closeShortsManagerModal;
+    if (el.doneShortsManagerBtn) el.doneShortsManagerBtn.onclick = closeShortsManagerModal;
+    if (el.createShortBtn) el.createShortBtn.onclick = createShortProject;
+    if (el.newShortNameInput) {
+      el.newShortNameInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          createShortProject();
+        }
+      });
+    }
+    if (el.shortScopeFullBtn) {
+      el.shortScopeFullBtn.onclick = () => {
+        state.shortCreateScope = 'full';
+        syncShortCreateScopeUI();
+      };
+    }
+    if (el.shortScopeSelectedBtn) {
+      el.shortScopeSelectedBtn.onclick = () => {
+        if (getSelectedTrack1ClipIds().length === 0) return;
+        state.shortCreateScope = 'selected';
+        syncShortCreateScopeUI();
+      };
+    }
+    if (el.closeDeleteShortModalBtn) el.closeDeleteShortModalBtn.onclick = closeDeleteShortModal;
+    if (el.cancelDeleteShortBtn) el.cancelDeleteShortBtn.onclick = closeDeleteShortModal;
+    if (el.deleteShortConfirmInput) {
+      el.deleteShortConfirmInput.oninput = () => {
+        if (el.confirmDeleteShortBtn) {
+          el.confirmDeleteShortBtn.disabled = el.deleteShortConfirmInput.value.trim() !== 'Delete';
+        }
+      };
+    }
+    if (el.confirmDeleteShortBtn) el.confirmDeleteShortBtn.onclick = confirmDeleteShort;
+    if (el.closeRecoverShortModalBtn) el.closeRecoverShortModalBtn.onclick = closeRecoverShortModal;
+    if (el.cancelRecoverShortBtn) el.cancelRecoverShortBtn.onclick = closeRecoverShortModal;
+    if (el.confirmRecoverShortBtn) el.confirmRecoverShortBtn.onclick = confirmRecoverShortFromMain;
+
+    if (el.shortFramingPanel) {
+      el.shortFramingPanel.querySelectorAll('[data-sf-mode]').forEach((btn) => {
+        btn.onclick = () => applyShortFrameUpdate((sf) => { sf.mode = btn.dataset.sfMode; }, { pushUndo: true });
+      });
+      el.shortFramingPanel.querySelectorAll('[data-sf-pos]').forEach((btn) => {
+        btn.onclick = () => applyShortFrameUpdate((sf) => { sf.position = btn.dataset.sfPos; }, { pushUndo: true });
+      });
+      el.shortFramingPanel.querySelectorAll('[data-sf-bg]').forEach((btn) => {
+        btn.onclick = () => applyShortFrameUpdate((sf) => { sf.bgType = btn.dataset.sfBg; }, { pushUndo: true });
+      });
+      el.shortFramingPanel.querySelectorAll('[data-sf-quick-x]').forEach((btn) => {
+        btn.onclick = () => applyShortFrameUpdate((sf) => {
+          const val = Number(btn.dataset.sfQuickX);
+          sf.cropX = Number.isFinite(val) ? val : 50;
+          if (sf.endCropX !== null) sf.endCropX = sf.cropX;
+        }, { pushUndo: true });
+      });
+      el.shortFramingPanel.querySelectorAll('[data-sf-color]').forEach((btn) => {
+        btn.onclick = () => applyShortFrameUpdate((sf) => {
+          sf.bgType = 'solid';
+          sf.bgColor = btn.dataset.sfColor || '#000000';
+        }, { pushUndo: true });
+      });
+    }
+    if (el.sfCropXSlider) {
+      el.sfCropXSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.cropX = Number(el.sfCropXSlider.value) || 0; }, { pushUndo: false, save: false });
+      el.sfCropXSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.cropX = Number(el.sfCropXSlider.value) || 0; }, { pushUndo: true, save: true });
+    }
+    if (el.sfSmoothPanCb) {
+      el.sfSmoothPanCb.onchange = () => applyShortFrameUpdate((sf) => {
+        sf.endCropX = el.sfSmoothPanCb.checked ? sf.cropX : null;
+      }, { pushUndo: true });
+    }
+    if (el.sfEndCropXSlider) {
+      el.sfEndCropXSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.endCropX = Number(el.sfEndCropXSlider.value) || 0; }, { pushUndo: false, save: false });
+      el.sfEndCropXSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.endCropX = Number(el.sfEndCropXSlider.value) || 0; }, { pushUndo: true, save: true });
+    }
+    if (el.sfZoomSlider) {
+      el.sfZoomSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.zoom = Number(el.sfZoomSlider.value) || 100; }, { pushUndo: false, save: false });
+      el.sfZoomSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.zoom = Number(el.sfZoomSlider.value) || 100; }, { pushUndo: true, save: true });
+    }
+    if (el.sfOffsetYSlider) {
+      el.sfOffsetYSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.offsetY = Number(el.sfOffsetYSlider.value) || 0; }, { pushUndo: false, save: false });
+      el.sfOffsetYSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.offsetY = Number(el.sfOffsetYSlider.value) || 0; }, { pushUndo: true, save: true });
+    }
+    if (el.sfBgColorInput) {
+      el.sfBgColorInput.oninput = () => applyShortFrameUpdate((sf) => { sf.bgType = 'solid'; sf.bgColor = el.sfBgColorInput.value || '#000000'; }, { pushUndo: false, save: false });
+      el.sfBgColorInput.onchange = () => applyShortFrameUpdate((sf) => { sf.bgType = 'solid'; sf.bgColor = el.sfBgColorInput.value || '#000000'; }, { pushUndo: true, save: true });
+    }
+    if (el.sfBlurSlider) {
+      el.sfBlurSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.blurStrength = Number(el.sfBlurSlider.value) || 28; }, { pushUndo: false, save: false });
+      el.sfBlurSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.blurStrength = Number(el.sfBlurSlider.value) || 28; }, { pushUndo: true, save: true });
+    }
+    if (el.sfBgDimSlider) {
+      el.sfBgDimSlider.oninput = () => applyShortFrameUpdate((sf) => { sf.bgDim = Number(el.sfBgDimSlider.value) || 0; }, { pushUndo: false, save: false });
+      el.sfBgDimSlider.onchange = () => applyShortFrameUpdate((sf) => { sf.bgDim = Number(el.sfBgDimSlider.value) || 0; }, { pushUndo: true, save: true });
+    }
+    if (el.sfInsetBorderCb) {
+      el.sfInsetBorderCb.onchange = () => applyShortFrameUpdate((sf) => { sf.insetBorder = Boolean(el.sfInsetBorderCb.checked); }, { pushUndo: true });
+    }
+    if (el.sfResetBtn) {
+      el.sfResetBtn.onclick = () => applyShortFrameUpdate((sf) => { Object.assign(sf, cloneShortFrame(null)); }, { pushUndo: true });
+    }
+    if (el.sfApplyAllBtn) {
+      el.sfApplyAllBtn.onclick = () => {
+        if (!isShortProject()) return;
+        const target = getColorGradeTargetClip();
+        if (!target?.clip) return;
+        pushUndoState();
+        const template = cloneShortFrame(target.clip.shortFrame);
+        for (const c of state.project.tracks?.track1 || []) {
+          c.shortFrame = cloneShortFrame(template);
+        }
+        renderShortFramingPanel();
+        applyVideoSlotMirror(state.activeVideoSlot, target.clip, '', '');
+        state.lastShortBackdropKey = null;
+        renderShortBackdropForActiveSlot(target.clip);
+        scheduleAutoSave();
+        showToast(`Applied 9:16 framing to all ${(state.project.tracks?.track1 || []).length} clips.`, 'success');
+      };
+    }
+    if (el.sfMiniCropWrap) {
+      el.sfMiniCropWrap.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || !isShortProject()) return;
+        const target = getColorGradeTargetClip();
+        if (!target?.clip) return;
+        e.preventDefault();
+        pushUndoState();
+        const rect = el.sfMiniCropWrap.getBoundingClientRect();
+        const updateFromEvent = (ev) => {
+          const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+          applyShortFrameUpdate((sf) => { sf.cropX = Math.round(frac * 200) / 2; }, { pushUndo: false, save: false });
+        };
+        updateFromEvent(e);
+        const onMove = (me) => updateFromEvent(me);
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          scheduleAutoSave();
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
+    }
     if (el.showNewTagInputBtn && el.createTagInlineForm && el.newProjectTagInput) {
       el.showNewTagInputBtn.onclick = () => {
         el.showNewTagInputBtn.classList.add('hidden');
@@ -24356,18 +25422,55 @@
       };
     }
 
-    // Direct drag-to-position text overlays on #previewStage
+    // Direct drag-to-position text overlays (or 9:16 pan framing) on #previewStage
     if (el.previewStage) {
       el.previewStage.addEventListener('mousedown', (e) => {
         if (e.button !== 0 || state.isPlaying || state.previewSourceId || !state.project) return;
-        if (state.textHitBounds.size === 0) return;
         const stageRect = el.previewStage.getBoundingClientRect();
         const fit = getFittedStageRect();
-        const px = ((e.clientX - stageRect.left) - fit.left) * (1920 / fit.width);
-        const py = ((e.clientY - stageRect.top) - fit.top) * (1080 / fit.height);
+        const canvasW = el.previewTextOverCanvas?.width || (isShortProject() ? 1080 : 1920);
+        const canvasH = el.previewTextOverCanvas?.height || (isShortProject() ? 1920 : 1080);
+        const px = ((e.clientX - stageRect.left) - fit.left) * (canvasW / fit.width);
+        const py = ((e.clientY - stageRect.top) - fit.top) * (canvasH / fit.height);
         const entries = Array.from(state.textHitBounds.entries()).reverse();
         const hit = entries.find(([, b]) => px >= b.x - 16 && px <= b.x + b.w + 16 && py >= b.y - 16 && py <= b.y + b.h + 16);
-        if (!hit) return;
+        if (!hit) {
+          if (isShortProject()) {
+            const target = getColorGradeTargetClip();
+            if (!target?.clip) return;
+            const sfStart = normalizeShortFrame(target.clip.shortFrame);
+            if (sfStart.mode === 'fit_16x9' && sfStart.zoom <= 100) return;
+            e.preventDefault();
+            pushUndoState();
+            state.sfStageDrag = {
+              clipId: target.clip.id,
+              startX: e.clientX,
+              startY: e.clientY,
+              origCropX: sfStart.cropX,
+              origOffY: sfStart.offsetY,
+            };
+            const onMovePan = (me) => {
+              if (!state.sfStageDrag) return;
+              const dx = me.clientX - state.sfStageDrag.startX;
+              const dy = me.clientY - state.sfStageDrag.startY;
+              applyShortFrameUpdate((sf) => {
+                sf.cropX = Math.max(0, Math.min(100, Math.round((state.sfStageDrag.origCropX - dx * 0.35) * 2) / 2));
+                if (sf.zoom > 100) {
+                  sf.offsetY = Math.max(-100, Math.min(100, Math.round(state.sfStageDrag.origOffY - dy * 0.45)));
+                }
+              }, { pushUndo: false, save: false });
+            };
+            const onUpPan = () => {
+              window.removeEventListener('mousemove', onMovePan);
+              window.removeEventListener('mouseup', onUpPan);
+              state.sfStageDrag = null;
+              scheduleAutoSave();
+            };
+            window.addEventListener('mousemove', onMovePan);
+            window.addEventListener('mouseup', onUpPan);
+          }
+          return;
+        }
         const [textId] = hit;
         const tc = (state.project.texts || []).find((t) => t.id === textId);
         if (!tc || tc.template === 'credits_scroll') return;
@@ -26234,6 +27337,18 @@
       }
       if (e.key === 'Escape' && el.pngConvertModal && !el.pngConvertModal.classList.contains('hidden')) {
         closePngConvertModal();
+        return;
+      }
+      if (e.key === 'Escape' && el.deleteShortModal && !el.deleteShortModal.classList.contains('hidden')) {
+        closeDeleteShortModal();
+        return;
+      }
+      if (e.key === 'Escape' && el.recoverShortModal && !el.recoverShortModal.classList.contains('hidden')) {
+        closeRecoverShortModal();
+        return;
+      }
+      if (e.key === 'Escape' && el.shortsManagerModal && !el.shortsManagerModal.classList.contains('hidden')) {
+        closeShortsManagerModal();
         return;
       }
       if (e.key === 'Escape' && state.pendingDropAction) {
