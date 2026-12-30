@@ -47,7 +47,7 @@
           <img id="brandLogoImg" src="/LOGO_B.png?v=20261224a" alt="gCut-W" class="brand-logo" />
         </span>
         <span class="brand-title">gCut-W</span>
-        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.25.3</button>
+        <button id="appVersionBtn" type="button" class="version-pill" title="View gCut-W Version History &amp; Changelog">v1.26.0</button>
       </div>
       <div class="project-pill">
         <span id="activeProjectName" class="project-name-label">Loading...</span>
@@ -104,6 +104,10 @@
     <div class="toolbar-right">
       <button id="snapToggleBtn" class="btn btn-toggle btn-sm btn-magsnap active" title="MagSnap — Magnetic Snapping (~8px)" aria-label="Toggle MagSnap">
         <img id="magSnapIcon" class="magsnap-icon" src="/magnet.png" alt="MagSnap" width="14" height="14" />
+      </button>
+      <button id="separateAudioBtn" class="btn btn-outlined btn-sm separate-audio-btn" title="Separate Audio into Dialogue, Music &amp; SFX (Cinematic DnR)">
+        <span class="material-symbols-rounded">layers</span>
+        <span>Stems</span>
       </button>
       <button id="masterAudioBtn" class="btn btn-outlined btn-sm master-audio-btn" title="Local Song &amp; Clip Audio Mastering Studio">
         <span class="material-symbols-rounded">graphic_eq</span>
@@ -2371,6 +2375,15 @@
       <span class="material-symbols-rounded">compress</span>
       <span>Downscale 2K</span>
     </button>
+    <div id="ctxSourceAudioDivider" class="context-menu-divider hidden"></div>
+    <button id="ctxSourceSeparateAudioBtn" type="button" class="context-menu-btn hidden" role="menuitem">
+      <span class="material-symbols-rounded">layers</span>
+      <span>Separate Dialogue / Music / SFX…</span>
+    </button>
+    <button id="ctxSourceMasterAudioBtn" type="button" class="context-menu-btn hidden" role="menuitem">
+      <span class="material-symbols-rounded">graphic_eq</span>
+      <span>Open in Master Audio…</span>
+    </button>
   </div>
 
   <!-- Upscale to 2K Engine Picker Modal -->
@@ -2499,6 +2512,10 @@
       <span id="ctxClearBeatsLabel">Clear Beat Dots</span>
     </button>
     <div id="ctxAudioBeatsDivider" class="context-menu-divider"></div>
+    <button id="ctxSeparateAudioStemsBtn" type="button" class="context-menu-btn" role="menuitem">
+      <span class="material-symbols-rounded">layers</span>
+      <span>Separate Dialogue / Music / SFX…</span>
+    </button>
     <div id="ctxAudioFxSection" class="audio-fx-ctx-section">
       <div class="audio-fx-ctx-title-row">
         <span class="audio-fx-ctx-title">
@@ -2696,6 +2713,14 @@
                 <span>Demucs Stems (CUDA/CPU)</span>
               </label>
               <label class="tools-script-check">
+                <input id="toolsScriptChkBanditV2" type="checkbox" />
+                <span>BandIt v2 — Dialogue/Music/SFX (DnR v3)</span>
+              </label>
+              <label class="tools-script-check">
+                <input id="toolsScriptChkDemucsDnr" type="checkbox" />
+                <span>Demucs4HT DnR — Dialogue/Music/SFX (CDX23)</span>
+              </label>
+              <label class="tools-script-check">
                 <input id="toolsScriptChkMatchering" type="checkbox" checked />
                 <span>Matchering CLI</span>
               </label>
@@ -2763,6 +2788,8 @@
                 <option value="ffprobe">FFprobe</option>
                 <option value="rife">RIFE AI (rife-ncnn-vulkan)</option>
                 <option value="demucs">Demucs / Stem Separator</option>
+                <option value="bandit_v2">BandIt v2 (Dialogue / Music / SFX)</option>
+                <option value="demucs_dnr">Demucs4HT DnR (CDX23 3-Stem)</option>
                 <option value="matchering">Matchering</option>
                 <option value="vst3_dir">VST3 Plugins Folder</option>
                 <option value="pytorch_cuda">PyTorch CUDA AI Model (.pth / .safetensors)</option>
@@ -2856,33 +2883,68 @@
               <div class="master-section-row">
                 <label class="checkbox-label">
                   <input id="masterUseStemsCheck" type="checkbox" />
-                  <span class="master-section-title">3. Optional 4-Stem Re-Balancing (Demucs)</span>
+                  <span class="master-section-title">3. Optional Stem Re-Balancing</span>
                 </label>
               </div>
+              <div class="master-stem-mode-row">
+                <div class="master-stem-mode-tabs" role="tablist" aria-label="Stem Separation Mode">
+                  <button id="masterStemModeMusic4Btn" type="button" class="btn btn-outlined btn-xs active" role="tab" aria-selected="true">Music 4-Stem</button>
+                  <button id="masterStemModeCinematic3Btn" type="button" class="btn btn-outlined btn-xs" role="tab" aria-selected="false">Cinematic 3-Stem (DX/MX/SFX)</button>
+                </div>
+                <select id="masterStemEngineSelect" class="select-sm hidden" title="Cinematic DnR engine">
+                  <option value="auto">Auto (Best Ready)</option>
+                  <option value="bandit_v2">BandIt v2 (DnR v3)</option>
+                  <option value="demucs_dnr">Demucs4HT DnR (CDX23)</option>
+                </select>
+              </div>
               <div id="masterStemsLockedNote" class="master-locked-note hidden">
-                <span>Demucs CLI is not registered yet.</span>
+                <span id="masterStemsLockedText">Demucs CLI is not registered yet.</span>
                 <button id="masterOpenToolsLinkBtn" type="button" class="btn btn-outlined btn-xs">Open Tools Setup</button>
               </div>
-              <div class="master-stems-grid">
-                <div class="master-slider-row">
+              <div id="masterStemsMusic4Grid" class="master-stems-grid">
+                <div class="master-slider-row master-stem-row-with-mute" data-master-stem="vocals">
                   <span>Vocals</span>
+                  <button id="masterStemMuteVocalsBtn" type="button" class="master-stem-mute-btn" title="Mute Vocals stem">M</button>
                   <input id="masterStemVocalsRange" type="range" min="-24" max="12" step="0.5" value="0" />
                   <span id="masterStemVocalsVal" class="val-readout">0.0 dB</span>
                 </div>
-                <div class="master-slider-row">
+                <div class="master-slider-row master-stem-row-with-mute" data-master-stem="drums">
                   <span>Drums</span>
+                  <button id="masterStemMuteDrumsBtn" type="button" class="master-stem-mute-btn" title="Mute Drums stem">M</button>
                   <input id="masterStemDrumsRange" type="range" min="-24" max="12" step="0.5" value="0" />
                   <span id="masterStemDrumsVal" class="val-readout">0.0 dB</span>
                 </div>
-                <div class="master-slider-row">
+                <div class="master-slider-row master-stem-row-with-mute" data-master-stem="bass">
                   <span>Bass</span>
+                  <button id="masterStemMuteBassBtn" type="button" class="master-stem-mute-btn" title="Mute Bass stem">M</button>
                   <input id="masterStemBassRange" type="range" min="-24" max="12" step="0.5" value="0" />
                   <span id="masterStemBassVal" class="val-readout">0.0 dB</span>
                 </div>
-                <div class="master-slider-row">
+                <div class="master-slider-row master-stem-row-with-mute" data-master-stem="other">
                   <span>Other</span>
+                  <button id="masterStemMuteOtherBtn" type="button" class="master-stem-mute-btn" title="Mute Other stem">M</button>
                   <input id="masterStemOtherRange" type="range" min="-24" max="12" step="0.5" value="0" />
                   <span id="masterStemOtherVal" class="val-readout">0.0 dB</span>
+                </div>
+              </div>
+              <div id="masterStemsCinematic3Grid" class="master-stems-grid hidden">
+                <div class="master-slider-row master-stem-row-with-mute" data-master-stem="dialogue">
+                  <span>Dialogue</span>
+                  <button id="masterStemMuteDialogueBtn" type="button" class="master-stem-mute-btn" title="Mute Dialogue stem">M</button>
+                  <input id="masterStemDialogueRange" type="range" min="-24" max="12" step="0.5" value="0" />
+                  <span id="masterStemDialogueVal" class="val-readout">0.0 dB</span>
+                </div>
+                <div class="master-slider-row master-stem-row-with-mute" data-master-stem="music">
+                  <span>Music</span>
+                  <button id="masterStemMuteMusicBtn" type="button" class="master-stem-mute-btn" title="Mute Music stem">M</button>
+                  <input id="masterStemMusicRange" type="range" min="-24" max="12" step="0.5" value="0" />
+                  <span id="masterStemMusicVal" class="val-readout">0.0 dB</span>
+                </div>
+                <div class="master-slider-row master-stem-row-with-mute" data-master-stem="sfx">
+                  <span>SFX</span>
+                  <button id="masterStemMuteSfxBtn" type="button" class="master-stem-mute-btn" title="Mute SFX stem">M</button>
+                  <input id="masterStemSfxRange" type="range" min="-24" max="12" step="0.5" value="0" />
+                  <span id="masterStemSfxVal" class="val-readout">0.0 dB</span>
                 </div>
               </div>
               <div id="masterMatcheringSection" class="master-matchering-row">
@@ -3074,6 +3136,261 @@
       </div>
       <div class="modal-footer">
         <button id="masterCloseFooterBtn" type="button" class="btn btn-outlined">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 14: Dedicated Separate Audio Studio (Dialogue / Music / SFX) -->
+  <div id="separateAudioModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="separateAudioTitle">
+    <div class="modal-card modal-xl">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="material-symbols-rounded" style="color:var(--accent-blue)">layers</span>
+          <h3 id="separateAudioTitle">Separate Audio — Dialogue / Music / SFX</h3>
+          <span id="stemsHwBadge" class="tools-hw-badge">Cinematic DnR separator</span>
+        </div>
+        <button id="closeSeparateAudioModalBtn" type="button" class="icon-btn icon-btn-sm" title="Close">
+          <span class="material-symbols-rounded">close</span>
+        </button>
+      </div>
+      <div class="modal-body master-studio-body">
+        <div class="master-studio-grid stems-studio-grid">
+          <!-- Left Column: Input, Engine Selection & Progress -->
+          <div class="master-controls-col">
+            <section class="master-rack-section">
+              <div class="master-section-title">1. Input Audio or Video Clip</div>
+              <label class="field-group">
+                <span>Project Source</span>
+                <select id="stemsSourceSelect" class="input-select"></select>
+              </label>
+              <div id="stemsDropZone" class="master-dropzone" tabindex="0">
+                <span class="material-symbols-rounded">library_music</span>
+                <div>
+                  <strong id="stemsDropFilename">Drop .wav, .m4a, .mp3, or video here</strong>
+                  <div class="master-drop-sub">or click to browse from computer</div>
+                </div>
+                <input id="stemsFileInput" type="file" accept=".wav,.m4a,.mp3,.mp4,.mov,.mkv,.aac,.flac,.ogg" hidden />
+              </div>
+            </section>
+
+            <section class="master-rack-section">
+              <div class="master-section-title">2. Separation Engine (Cinematic DnR)</div>
+              <div class="stems-engine-cards">
+                <button id="stemsEngineBanditBtn" type="button" class="stems-engine-card active" data-engine="bandit_v2">
+                  <div class="stems-engine-card-head">
+                    <strong>BandIt v2 (DnR v3)</strong>
+                    <span id="stemsEngineBanditPill" class="stems-ready-pill missing">Not Installed</span>
+                  </div>
+                  <div class="stems-engine-card-sub">48 kHz • Best Music vs. SFX &amp; ambience separation (~220 MB)</div>
+                </button>
+                <button id="stemsEngineDemucsBtn" type="button" class="stems-engine-card" data-engine="demucs_dnr">
+                  <div class="stems-engine-card-head">
+                    <strong>Demucs4HT DnR (CDX23)</strong>
+                    <span id="stemsEngineDemucsPill" class="stems-ready-pill missing">Not Installed</span>
+                  </div>
+                  <div class="stems-engine-card-sub">Zero extra Python packages • Uses existing Demucs CLI (~160 MB)</div>
+                </button>
+              </div>
+              <div id="stemsEngineSetupBox" class="stems-setup-banner hidden">
+                <div class="stems-setup-text-wrap">
+                  <span class="material-symbols-rounded">info</span>
+                  <span id="stemsEngineSetupText">Selected engine requires downloading its model checkpoint.</span>
+                </div>
+                <div class="stems-setup-actions">
+                  <button id="stemsQuickDownloadBtn" type="button" class="btn btn-primary btn-xs">
+                    <span class="material-symbols-rounded">download</span>
+                    <span id="stemsQuickDownloadLabel">Download Model</span>
+                  </button>
+                  <button id="stemsOpenToolsBtn" type="button" class="btn btn-outlined btn-xs">
+                    <span class="material-symbols-rounded">build</span>
+                    <span>Tools Setup</span>
+                  </button>
+                </div>
+                <div id="stemsDownloadProgressWrap" class="tool-download-progress hidden">
+                  <div class="master-progress-track">
+                    <div id="stemsDownloadProgressFill" class="master-progress-fill" style="width:0%"></div>
+                  </div>
+                  <div id="stemsDownloadProgressText" class="master-mini-note">Starting download...</div>
+                </div>
+              </div>
+            </section>
+
+            <section class="master-rack-section">
+              <div class="master-run-bar">
+                <button id="runSeparateAudioBtn" type="button" class="btn btn-primary" style="flex:1;">
+                  <span class="material-symbols-rounded">layers</span>
+                  <span>Separate into 3 Stems</span>
+                </button>
+                <button id="cancelSeparateAudioBtn" type="button" class="btn btn-outlined hidden">
+                  <span class="material-symbols-rounded">cancel</span>
+                  <span>Cancel</span>
+                </button>
+              </div>
+              <div class="master-progress-wrap">
+                <div class="master-progress-track">
+                  <div id="stemsProgressFill" class="master-progress-fill" style="width:0%"></div>
+                </div>
+                <div class="master-stage-row">
+                  <picture id="stemsRunningLoader" class="gcut-loader gcut-loader-md hidden" aria-hidden="true">
+                    <source media="(prefers-reduced-motion: reduce)" srcset="/gcut_loader_still.png?v=20261225a" />
+                    <img src="/gcut_loader.webp?v=20261225a" alt="" class="gcut-loader-img" />
+                  </picture>
+                  <div id="stemsStageText" class="master-stage-text">Select a clip or file, choose an engine, and click Separate into 3 Stems.</div>
+                </div>
+              </div>
+              <div id="stemsWarningsList" class="master-warnings-list hidden"></div>
+            </section>
+          </div>
+
+          <!-- Right Column: Live Multi-Stem Mixer, Presets & Export -->
+          <div class="master-preview-col">
+            <section class="master-rack-section">
+              <div class="master-section-row">
+                <div class="master-section-title">Live Synchronized Stem Preview</div>
+                <div class="master-ab-toggle" role="group" aria-label="Original vs Separated Mix">
+                  <button id="stemsAbOrigBtn" type="button" class="btn btn-outlined btn-sm" disabled>Original</button>
+                  <button id="stemsAbMixBtn" type="button" class="btn btn-outlined btn-sm active" disabled>Separated Mix</button>
+                </div>
+              </div>
+              <div class="master-waveform-wrap stems-waveform-wrap">
+                <canvas id="stemsWaveformCanvas" width="640" height="96"></canvas>
+              </div>
+              <div class="master-transport-bar">
+                <button id="stemsRestartBtn" type="button" class="icon-btn icon-btn-sm" title="Restart from 0:00" disabled>
+                  <span class="material-symbols-rounded">skip_previous</span>
+                </button>
+                <button id="stemsPlayPauseBtn" type="button" class="btn btn-tonal btn-sm" disabled>
+                  <span id="stemsPlayPauseIcon" class="material-symbols-rounded">play_arrow</span>
+                  <span>Play</span>
+                </button>
+                <span id="stemsTimeLabel" class="val-readout">00:00.0 / 00:00.0</span>
+                <span id="stemsMixSummaryBadge" class="stems-mix-badge">All Stems</span>
+              </div>
+            </section>
+
+            <section class="master-rack-section">
+              <div class="master-section-row">
+                <div class="master-section-title">Quick Presets</div>
+                <div class="stems-presets-bar">
+                  <button type="button" class="btn btn-outlined btn-xs stems-preset-btn" data-preset="sfx_only" disabled>SFX Only</button>
+                  <button type="button" class="btn btn-outlined btn-xs stems-preset-btn" data-preset="no_music" disabled>No Music</button>
+                  <button type="button" class="btn btn-outlined btn-xs stems-preset-btn" data-preset="dialogue_only" disabled>Dialogue Only</button>
+                  <button type="button" class="btn btn-outlined btn-xs stems-preset-btn" data-preset="music_only" disabled>Music Only</button>
+                  <button type="button" class="btn btn-outlined btn-xs stems-preset-btn active" data-preset="all" disabled>All</button>
+                </div>
+              </div>
+              <div class="stems-mixer-list">
+                <div class="stem-strip" data-stem="dialogue">
+                  <div class="stem-strip-meta">
+                    <span class="stem-dot dialogue"></span>
+                    <div class="stem-label-col">
+                      <strong>Dialogue</strong>
+                      <span id="stemLevelDialogue" class="stem-level-badge">-- dB</span>
+                    </div>
+                  </div>
+                  <canvas id="stemSparkDialogue" class="stem-sparkline" width="120" height="28"></canvas>
+                  <div class="stem-strip-controls">
+                    <button id="stemSoloDialogueBtn" type="button" class="stem-btn-solo" title="Solo Dialogue" disabled>S</button>
+                    <button id="stemMuteDialogueBtn" type="button" class="stem-btn-mute" title="Mute Dialogue" disabled>M</button>
+                    <input id="stemGainDialogueRange" type="range" min="-24" max="12" step="0.5" value="0" disabled />
+                    <span id="stemGainDialogueVal" class="val-readout">0.0 dB</span>
+                    <button id="stemDownloadDialogueBtn" type="button" class="icon-btn icon-btn-sm" title="Download Dialogue stem" disabled>
+                      <span class="material-symbols-rounded">download</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="stem-strip" data-stem="music">
+                  <div class="stem-strip-meta">
+                    <span class="stem-dot music"></span>
+                    <div class="stem-label-col">
+                      <strong>Music</strong>
+                      <span id="stemLevelMusic" class="stem-level-badge">-- dB</span>
+                    </div>
+                  </div>
+                  <canvas id="stemSparkMusic" class="stem-sparkline" width="120" height="28"></canvas>
+                  <div class="stem-strip-controls">
+                    <button id="stemSoloMusicBtn" type="button" class="stem-btn-solo" title="Solo Music" disabled>S</button>
+                    <button id="stemMuteMusicBtn" type="button" class="stem-btn-mute" title="Mute Music" disabled>M</button>
+                    <input id="stemGainMusicRange" type="range" min="-24" max="12" step="0.5" value="0" disabled />
+                    <span id="stemGainMusicVal" class="val-readout">0.0 dB</span>
+                    <button id="stemDownloadMusicBtn" type="button" class="icon-btn icon-btn-sm" title="Download Music stem" disabled>
+                      <span class="material-symbols-rounded">download</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="stem-strip" data-stem="sfx">
+                  <div class="stem-strip-meta">
+                    <span class="stem-dot sfx"></span>
+                    <div class="stem-label-col">
+                      <strong>SFX</strong>
+                      <span id="stemLevelSfx" class="stem-level-badge">-- dB</span>
+                    </div>
+                  </div>
+                  <canvas id="stemSparkSfx" class="stem-sparkline" width="120" height="28"></canvas>
+                  <div class="stem-strip-controls">
+                    <button id="stemSoloSfxBtn" type="button" class="stem-btn-solo" title="Solo SFX" disabled>S</button>
+                    <button id="stemMuteSfxBtn" type="button" class="stem-btn-mute" title="Mute SFX" disabled>M</button>
+                    <input id="stemGainSfxRange" type="range" min="-24" max="12" step="0.5" value="0" disabled />
+                    <span id="stemGainSfxVal" class="val-readout">0.0 dB</span>
+                    <button id="stemDownloadSfxBtn" type="button" class="icon-btn icon-btn-sm" title="Download SFX stem" disabled>
+                      <span class="material-symbols-rounded">download</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="master-rack-section">
+              <div class="master-section-row">
+                <div class="master-section-title">Export &amp; Montage Integration</div>
+                <label class="field-group field-inline" style="flex:0 0 auto;">
+                  <span>Format</span>
+                  <select id="stemsFormatSelect" class="select-sm">
+                    <option value="wav" selected>WAV (24-bit 48k)</option>
+                    <option value="m4a">M4A (AAC 256k)</option>
+                    <option value="mp3">MP3 (320k)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="master-apply-buttons">
+                <button id="stemsDownloadMixBtn" type="button" class="btn btn-outlined btn-sm" disabled>
+                  <span class="material-symbols-rounded">download</span>
+                  <span>Download Mix</span>
+                </button>
+                <button id="stemsAddMixSourceBtn" type="button" class="btn btn-tonal btn-sm" disabled>
+                  <span class="material-symbols-rounded">library_add</span>
+                  <span>Add Mix to Sources</span>
+                </button>
+                <button id="stemsApplyMixTimelineBtn" type="button" class="btn btn-primary btn-sm" disabled>
+                  <span class="material-symbols-rounded">playlist_add_check</span>
+                  <span>Apply Mix to Timeline</span>
+                </button>
+              </div>
+              <div class="stems-stack-box">
+                <div class="stems-check-row">
+                  <span class="master-mini-note">Individual stems:</span>
+                  <label class="checkbox-label"><input id="stemsExportChkDialogue" type="checkbox" checked /><span>Dialogue</span></label>
+                  <label class="checkbox-label"><input id="stemsExportChkMusic" type="checkbox" checked /><span>Music</span></label>
+                  <label class="checkbox-label"><input id="stemsExportChkSfx" type="checkbox" checked /><span>SFX</span></label>
+                  <label class="checkbox-label" style="margin-left:auto;"><input id="stemsMuteOriginalCheck" type="checkbox" checked /><span>Mute original clip</span></label>
+                </div>
+                <div class="master-apply-buttons">
+                  <button id="stemsAddStemsSourcesBtn" type="button" class="btn btn-outlined btn-sm" disabled>
+                    <span class="material-symbols-rounded">library_add</span>
+                    <span>Add Checked Stems to Sources</span>
+                  </button>
+                  <button id="stemsStackTimelineBtn" type="button" class="btn btn-tonal btn-sm" disabled>
+                    <span class="material-symbols-rounded">view_timeline</span>
+                    <span>Stack Stems on Timeline (A1–A3)</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="separateAudioCloseFooterBtn" type="button" class="btn btn-outlined">Close</button>
       </div>
     </div>
   </div>

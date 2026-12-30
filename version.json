@@ -1,11 +1,24 @@
 {
-  "version": "1.25.3",
+  "version": "1.26.0",
   "scheme": {
     "tiny": "+0.0.1",
     "minor": "+0.1.0",
     "major": "+1.0.0"
   },
   "changelog": [
+    {
+      "version": "1.26.0",
+      "type": "minor",
+      "date": "2026-12-30",
+      "title": "Cinematic Audio Separation (Dialogue / Music / SFX)",
+      "changes": [
+        "Added dedicated Separate Audio Studio modal (top-bar 'Stems' button, Sources right-click menu on audio & audio-bearing video sources, and Timeline audio clip right-click menu) to split audio into Dialogue, Music, and SFX stems",
+        "Added dual cinematic DnR engine support: BandIt v2 (DnR v3, 48 kHz — recommended default for clean Music vs. SFX/ambience separation) and Demucs4HT DnR (CDX23 — uses existing Demucs CLI with zero extra Python packages), with automatic CDX23 filename normalization and YAML bag sync",
+        "Added synchronized 4-track Web Audio stem preview player (Original vs. Separated Mix) with composite & per-stem waveforms, RMS level badges, Solo/Mute/Gain controls, quick presets (SFX Only, No Music, Dialogue Only, Music Only, All), smart download filenames, Add to Sources, Apply Mix to Timeline, and Stack Stems on Timeline (A1–A3) with optional original mute",
+        "Upgraded Master Audio Studio Section 3 with a Music 4-Stem vs. Cinematic 3-Stem (DX/MX/SFX) mode switcher, engine selector, and true per-stem Mute buttons for both modes",
+        "Extended Tools Setup with Cinematic Audio Separation slots (bandit_v2, demucs_dnr), PowerShell auto-installer checkboxes (using pinned CUDA 12.1 torch constraints), manual fallback commands, and allowlisted in-app model downloader endpoints with progress tracking and SHA-256 prefix verification"
+      ]
+    },
     {
       "version": "1.25.3",
       "type": "tiny",

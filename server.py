@@ -212,11 +212,44 @@ APP_NAME = 'gCut-W'
 GITHUB_REPO_URL = 'https://github.com/archpawell/gCut-W.git'
 REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/archpawell/gCut-W/main/version.json'
 UPSCALER_SLOTS = ('nvidia_cuda', 'pytorch_cuda', 'realesrgan', 'realcugan', 'waifu2x', 'mpv_shaders')
+CINEMATIC_STEM_SLOTS = ('bandit_v2', 'demucs_dnr')
+CINEMATIC_STEM_KEYS = ('dialogue', 'music', 'sfx')
+MUSIC_STEM_KEYS = ('vocals', 'drums', 'bass', 'other')
 TOOL_SLOTS = (
     'ffmpeg', 'ffprobe', 'rife', 'demucs', 'matchering', 'vst3_dir',
+    'bandit_v2', 'demucs_dnr',
     'nvidia_cuda', 'pytorch_cuda', 'realesrgan', 'realcugan', 'waifu2x', 'mpv_shaders',
 )
 PYTORCH_MODEL_EXTS = ('.pth', '.pt', '.safetensors', '.ckpt')
+BANDIT_V2_MODEL_EXTS = ('.ckpt', '.pt', '.pth')
+DEMUCS_DNR_MODEL_EXTS = ('.th', '.yaml')
+BANDIT_V2_MODEL_CATALOG = {
+    'model_id': 'v2-multi',
+    'filename': 'checkpoint-multi.ckpt',
+    'url': 'https://zenodo.org/api/records/12701995/files/checkpoint-multi.ckpt/content',
+    'approx_mb': 220,
+    'package_zip_url': 'https://github.com/openmirlab/bandit-infer/archive/refs/heads/main.zip',
+}
+DEMUCS_DNR_MODEL_CATALOG = {
+    'cdx23_a': {
+        'filename': 'cdx23_a-a778de4a.th',
+        'sha256_prefix': 'a778de4a',
+        'url': 'https://github.com/ZFTurbo/MVSEP-CDX23-Cinematic-Sound-Demixing/releases/download/v.1.0.0/97d170e1-a778de4a.th',
+        'approx_mb': 160,
+    },
+    'cdx23_b': {
+        'filename': 'cdx23_b-dbb4db15.th',
+        'sha256_prefix': 'dbb4db15',
+        'url': 'https://github.com/ZFTurbo/MVSEP-CDX23-Cinematic-Sound-Demixing/releases/download/v.1.0.0/97d170e1-dbb4db15.th',
+        'approx_mb': 160,
+    },
+    'cdx23_c': {
+        'filename': 'cdx23_c-e41a5468.th',
+        'sha256_prefix': 'e41a5468',
+        'url': 'https://github.com/ZFTurbo/MVSEP-CDX23-Cinematic-Sound-Demixing/releases/download/v.1.0.0/97d170e1-e41a5468.th',
+        'approx_mb': 160,
+    },
+}
 TOOL_ARCHIVE_EXTS = {'.zip', '.7z', '.tar', '.gz', '.tgz', '.xz', '.bz2'}
 WIN_NO_WINDOW_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000) if sys.platform == 'win32' else 0
 WIN_DETACHED_FLAGS = (
@@ -337,6 +370,16 @@ master_jobs_lock = threading.Lock()
 master_jobs = {}
 master_uploads_lock = threading.Lock()
 master_uploads = {}
+stems_jobs_lock = threading.Lock()
+stems_jobs = {}
+stems_job_runtime = {}
+stems_uploads_lock = threading.Lock()
+stems_uploads = {}
+stems_download_jobs_lock = threading.Lock()
+stems_download_jobs = {}
+stems_download_runtime = {}
+_bandit_v2_lock = threading.Lock()
+_bandit_v2_cache = {'key': None, 'snapshot': None}
 ai_morph_inflight_lock = threading.Lock()
 ai_morph_inflight_locks = {}
 
@@ -559,6 +602,8 @@ DOWNLOADS_DIR = os.path.join(HOME_DIR, 'Downloads')
 PNG_TMP_UPLOAD_DIR = os.path.join(tempfile.gettempdir(), 'gcut_w_png_uploads')
 TOOL_TMP_UPLOAD_DIR = os.path.join(tempfile.gettempdir(), 'gcut_w_tool_uploads')
 MASTER_TMP_UPLOAD_DIR = os.path.join(tempfile.gettempdir(), 'gcut_w_master_uploads')
+STEMS_TMP_UPLOAD_DIR = os.path.join(tempfile.gettempdir(), 'gcut_w_stems_uploads')
+STEMS_TMP_JOBS_DIR = os.path.join(tempfile.gettempdir(), 'gcut_w_stems_jobs')
 
 STATIC_MIME_MAP = {
     '.html': 'text/html; charset=utf-8',
@@ -618,6 +663,8 @@ def get_local_tools_paths():
         'pluginsDir': os.path.join(root, 'plugins'),
         'shadersDir': os.path.join(root, 'shaders'),
         'pytorchModelsDir': os.path.join(root, 'models', 'pytorch'),
+        'dnrModelsDir': os.path.join(root, 'models', 'dnr'),
+        'banditModelsDir': os.path.join(root, 'models', 'bandit_v2'),
         'registryFile': os.path.join(root, 'registry.json'),
     }
 
@@ -1261,6 +1308,70 @@ def verify_tool_target(tool_id, target_path, host_hw=None):
             'verified': False,
             'arch': 'unknown',
             'error': env_snap.get('detail') or 'Selected Python environment is missing torch CUDA, spandrel, or pillow.',
+        }
+
+    if tool_id == 'bandit_v2':
+        env_snap = _probe_bandit_v2_env(force=True)
+        low_t = target_path.lower()
+        is_ckpt_file = os.path.isfile(target_path) and low_t.endswith(BANDIT_V2_MODEL_EXTS)
+        is_ckpt_dir = os.path.isdir(target_path) and bool(_list_bandit_v2_checkpoints(target_path))
+        if not (is_ckpt_file or is_ckpt_dir):
+            return {
+                'verified': False,
+                'arch': 'universal',
+                'error': 'Select a BandIt v2 checkpoint (.ckpt/.pt/.pth) or folder containing checkpoint-multi.ckpt.',
+            }
+        ckpt_name = os.path.basename(target_path) if is_ckpt_file else os.path.basename(_list_bandit_v2_checkpoints(target_path)[0])
+        if env_snap.get('packageReady') and env_snap.get('soundfileReady'):
+            dev_lbl = env_snap.get('gpuName') or ('CUDA' if env_snap.get('cudaReady') else 'CPU')
+            return {
+                'verified': True,
+                'arch': 'cuda' if env_snap.get('cudaReady') else 'universal',
+                'rosettaWarning': False,
+                'warning': None,
+                'version': 'BandIt v2 DnR v3 ({}) • {}'.format(dev_lbl, ckpt_name),
+                'isAppBundle': False,
+            }
+        missing = []
+        if not env_snap.get('torchReady'):
+            missing.append('torch')
+        if not env_snap.get('packageReady'):
+            missing.append('bandit-infer')
+        if not env_snap.get('soundfileReady'):
+            missing.append('soundfile')
+        return {
+            'verified': True,
+            'arch': 'cuda' if env_snap.get('cudaReady') else 'unknown',
+            'rosettaWarning': False,
+            'warning': 'Checkpoint saved ({}), but missing {} in local_tools\\venv. Run the BandIt v2 installer checkbox below.'.format(
+                ckpt_name, ', '.join(missing)
+            ),
+            'version': 'Checkpoint: {} (awaiting Python package)'.format(ckpt_name),
+            'isAppBundle': False,
+        }
+
+    if tool_id == 'demucs_dnr':
+        low_t = target_path.lower()
+        is_th = os.path.isfile(target_path) and low_t.endswith('.th')
+        is_yaml = os.path.isfile(target_path) and low_t.endswith('.yaml')
+        is_dir = os.path.isdir(target_path) and bool(_list_demucs_dnr_models(target_path))
+        if not (is_th or is_yaml or is_dir):
+            return {
+                'verified': False,
+                'arch': 'universal',
+                'error': 'Select a CDX23 DnR Demucs checkpoint (.th), bag (.yaml), or folder containing DnR .th models.',
+            }
+        dnr_snap = _probe_demucs_dnr_env(force=True)
+        model_list = _list_demucs_dnr_models(target_path if os.path.isdir(target_path) else os.path.dirname(target_path))
+        count = max(1 if is_th else 0, len(model_list))
+        warn_msg = None if dnr_snap.get('demucsReady') else 'CDX23 DnR checkpoint(s) saved, but Demucs CLI is not registered yet.'
+        return {
+            'verified': True,
+            'arch': 'cuda' if host_hw.get('hasNvidiaGpu') else 'universal',
+            'rosettaWarning': False,
+            'warning': warn_msg,
+            'version': 'Demucs4HT DnR CDX23 • {} model{}'.format(count, '' if count == 1 else 's'),
+            'isAppBundle': False,
         }
 
     if tool_id == 'mpv_shaders':
@@ -2065,11 +2176,512 @@ def _probe_pytorch_cuda_env(force=False):
         return snap
 
 
+BANDIT_V2_DNR_SCRIPT = r'''#!/usr/bin/env python3
+import argparse
+import inspect
+import json
+import os
+import sys
+
+def _parse_args():
+    p = argparse.ArgumentParser(description='gCut-W BandIt v2 (DnR v3) 3-stem cinematic audio separator')
+    p.add_argument('--input', help='Input 48 kHz WAV file')
+    p.add_argument('--output-dir', help='Output directory for dialogue.wav, music.wav, sfx.wav')
+    p.add_argument('--model', default='v2-multi', help='BandIt model ID (default: v2-multi)')
+    p.add_argument('--device', default='auto', help='auto | cuda | cpu')
+    p.add_argument('--weights-dir', default='', help='Optional checkpoint cache directory')
+    p.add_argument('--checkpoint', default='', help='Optional direct checkpoint path')
+    p.add_argument('--download-only', action='store_true', help='Download & verify checkpoint into weights-dir only')
+    p.add_argument('--check', action='store_true', help='Read-only environment probe (JSON)')
+    return p.parse_args()
+
+def _canon_stem(name):
+    low = str(name or '').strip().lower()
+    if low in ('speech', 'dialog', 'dialogue', 'vocals', 'dx'):
+        return 'dialogue'
+    if low in ('music', 'mx'):
+        return 'music'
+    if low in ('effects', 'effect', 'sfx', 'fx'):
+        return 'sfx'
+    return None
+
+def _find_ckpt_in_dir(weights_dir):
+    if not weights_dir or not os.path.isdir(weights_dir):
+        return None
+    best = []
+    for cur, _dirs, files in os.walk(weights_dir):
+        for fn in files:
+            low = fn.lower()
+            if low.endswith(('.ckpt', '.pt', '.pth')):
+                full = os.path.join(cur, fn)
+                rank = 0 if 'multi' in low else (1 if 'bandit' in low else 2)
+                best.append((rank, fn.lower(), full))
+    if not best:
+        return None
+    best.sort()
+    return best[0][2]
+
+def _make_session(BanditSession, model_id, device, weights_dir, ckpt_path):
+    sig = inspect.signature(BanditSession.__init__)
+    params = sig.parameters
+    kwargs = {'device': device}
+    if weights_dir and 'weights_dir' in params:
+        kwargs['weights_dir'] = weights_dir
+    elif weights_dir and 'cache_dir' in params:
+        kwargs['cache_dir'] = weights_dir
+    if ckpt_path and 'checkpoint_path' in params:
+        kwargs['checkpoint_path'] = ckpt_path
+    try:
+        return BanditSession(model_id, **kwargs)
+    except TypeError:
+        kwargs.pop('checkpoint_path', None)
+        try:
+            return BanditSession(model_id, **kwargs)
+        except TypeError:
+            return BanditSession(model_id, device=device)
+
+def _to_2d_nc(arr):
+    import numpy as np
+    if hasattr(arr, 'detach'):
+        arr = arr.detach().cpu().numpy()
+    a = np.asarray(arr, dtype=np.float32)
+    if a.ndim == 1:
+        return a[:, None]
+    if a.ndim == 3:
+        a = a[0]
+    if a.ndim == 2:
+        if a.shape[0] <= 8 and a.shape[1] > a.shape[0]:
+            return a.T
+        return a
+    raise RuntimeError('Unexpected stem shape: {}'.format(a.shape))
+
+def main():
+    args = _parse_args()
+    if args.weights_dir:
+        os.environ['BANDIT_INFER_WEIGHTS'] = args.weights_dir
+
+    if args.check:
+        out = {
+            'torchReady': False,
+            'torchVer': None,
+            'cudaReady': False,
+            'gpuName': None,
+            'packageReady': False,
+            'soundfileReady': False,
+            'numpyReady': False,
+            'checkpointPath': None,
+            'checkpointReady': False,
+        }
+        try:
+            import torch
+            out['torchReady'] = True
+            out['torchVer'] = str(getattr(torch, '__version__', ''))
+            if torch.cuda.is_available():
+                out['cudaReady'] = True
+                out['gpuName'] = str(torch.cuda.get_device_name(0))
+        except Exception:
+            pass
+        for k, mod in (('packageReady', 'bandit_infer'), ('soundfileReady', 'soundfile'), ('numpyReady', 'numpy')):
+            try:
+                __import__(mod)
+                out[k] = True
+            except Exception:
+                pass
+        ckpt = args.checkpoint if (args.checkpoint and os.path.isfile(args.checkpoint)) else _find_ckpt_in_dir(args.weights_dir)
+        if not ckpt and out['packageReady']:
+            try:
+                from bandit_infer import BanditSession
+                sess = _make_session(BanditSession, args.model, 'cpu', args.weights_dir, '')
+                if hasattr(sess, 'cache_info'):
+                    ci = sess.cache_info()
+                    if isinstance(ci, dict):
+                        p = ci.get('path') or ci.get('checkpoint_path')
+                        if p and os.path.isfile(str(p)) and bool(ci.get('exists', True)):
+                            ckpt = str(p)
+            except Exception:
+                pass
+        if ckpt and os.path.isfile(ckpt):
+            out['checkpointPath'] = ckpt
+            out['checkpointReady'] = True
+        print(json.dumps(out))
+        return 0
+
+    import numpy as np
+    import soundfile as sf
+    from bandit_infer import BanditSession
+
+    device = args.device or 'auto'
+    ckpt = args.checkpoint if (args.checkpoint and os.path.isfile(args.checkpoint)) else _find_ckpt_in_dir(args.weights_dir)
+    if args.download_only:
+        if args.weights_dir:
+            os.makedirs(args.weights_dir, exist_ok=True)
+        with _make_session(BanditSession, args.model, 'cpu', args.weights_dir, ckpt) as session:
+            if hasattr(session, 'load'):
+                session.load()
+        print('download_complete=1', file=sys.stderr, flush=True)
+        return 0
+
+    if not args.input or not os.path.isfile(args.input):
+        print('Input audio file not found: {}'.format(args.input), file=sys.stderr)
+        return 1
+    if not args.output_dir:
+        print('--output-dir is required', file=sys.stderr)
+        return 1
+    os.makedirs(args.output_dir, exist_ok=True)
+
+    samples, rate = sf.read(args.input, dtype='float32', always_2d=True)
+    x = samples.T.copy()  # (C, N)
+    n_ch = int(x.shape[0])
+
+    def _call_infer(sess, arr_cn):
+        try:
+            return sess.infer(arr_cn, sample_rate=rate)
+        except TypeError:
+            return sess.infer(arr_cn)
+
+    with _make_session(BanditSession, args.model, device, args.weights_dir, ckpt) as session:
+        if hasattr(session, 'load'):
+            session.load()
+        print('progress_pct=10', file=sys.stderr, flush=True)
+        stems_raw = None
+        try:
+            cand = _call_infer(session, x)
+            if isinstance(cand, dict) and cand:
+                if n_ch > 1:
+                    first_val = _to_2d_nc(next(iter(cand.values())))
+                    if first_val.shape[1] == n_ch:
+                        stems_raw = {k: _to_2d_nc(v) for k, v in cand.items()}
+                else:
+                    stems_raw = {k: _to_2d_nc(v) for k, v in cand.items()}
+        except Exception:
+            if n_ch <= 1:
+                raise
+            stems_raw = None
+
+        if stems_raw is None:
+            per_ch = {}
+            for ch in range(n_ch):
+                out_ch = _call_infer(session, x[ch:ch + 1])
+                for k, v in out_ch.items():
+                    canon = _canon_stem(k) or k
+                    vec = _to_2d_nc(v)[:, 0:1]
+                    per_ch.setdefault(canon, []).append(vec)
+                pct = int(round(10 + 85 * ((ch + 1) / float(max(1, n_ch)))))
+                print('progress_pct={}'.format(pct), file=sys.stderr, flush=True)
+            stems_raw = {k: np.concatenate(vecs, axis=1) for k, vecs in per_ch.items()}
+        else:
+            print('progress_pct=95', file=sys.stderr, flush=True)
+
+    wrote = 0
+    for k, arr in stems_raw.items():
+        canon = _canon_stem(k)
+        if not canon:
+            continue
+        out_p = os.path.join(args.output_dir, '{}.wav'.format(canon))
+        sf.write(out_p, arr.astype(np.float32), int(rate), subtype='FLOAT')
+        wrote += 1
+    if wrote < 3:
+        print('BandIt v2 produced fewer than 3 stems (got {}). Keys: {}'.format(wrote, list(stems_raw.keys())), file=sys.stderr)
+        return 1
+    print('progress_pct=100', file=sys.stderr, flush=True)
+    return 0
+
+if __name__ == '__main__':
+    raise SystemExit(main())
+'''
+
+
+def _ensure_bandit_dnr_script():
+    paths = get_local_tools_paths()
+    os.makedirs(paths['binDir'], exist_ok=True)
+    script_path = os.path.join(paths['binDir'], 'gcut_bandit_dnr.py')
+    content = BANDIT_V2_DNR_SCRIPT.lstrip()
+    try:
+        if os.path.isfile(script_path):
+            with open(script_path, 'r', encoding='utf-8') as f:
+                if f.read() == content:
+                    return script_path
+    except OSError:
+        pass
+    tmp_p = script_path + '.tmp_' + secrets.token_hex(3)
+    with open(tmp_p, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(content)
+    safe_replace(tmp_p, script_path)
+    return script_path
+
+
+def _normalize_demucs_dnr_filename(name):
+    base = os.path.basename(str(name or '')).strip()
+    low = base.lower()
+    for _model_key, meta in DEMUCS_DNR_MODEL_CATALOG.items():
+        pref = meta['sha256_prefix'].lower()
+        if low.endswith('.th') and pref in low:
+            return meta['filename']
+    return base
+
+
+def _list_demucs_dnr_models(root_dir):
+    if not root_dir or not os.path.isdir(root_dir):
+        return []
+    found = []
+    try:
+        for entry in sorted(os.scandir(root_dir), key=lambda e: e.name.lower()):
+            if entry.is_file(follow_symlinks=False) and entry.name.lower().endswith('.th'):
+                try:
+                    if entry.stat().st_size > 0:
+                        found.append(entry.path)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return found
+
+
+def _sync_demucs_dnr_repo_yaml(dnr_dir):
+    if not dnr_dir or not os.path.isdir(dnr_dir):
+        return None
+    models = _list_demucs_dnr_models(dnr_dir)
+    sigs = []
+    seen = set()
+    for mp in models:
+        stem = os.path.splitext(os.path.basename(mp))[0]
+        sig = stem.rsplit('-', 1)[0] if '-' in stem else stem
+        if sig and sig not in seen:
+            seen.add(sig)
+            sigs.append(sig)
+    if not sigs:
+        return None
+    yaml_path = os.path.join(dnr_dir, 'cdx23_dnr.yaml')
+    lines = ['models:'] + ['  - "{}"'.format(s.replace('"', '')) for s in sigs] + ['']
+    content = '\n'.join(lines)
+    try:
+        if os.path.isfile(yaml_path):
+            with open(yaml_path, 'r', encoding='utf-8') as f:
+                if f.read() == content:
+                    return yaml_path
+    except OSError:
+        pass
+    tmp_p = yaml_path + '.tmp_' + secrets.token_hex(3)
+    with open(tmp_p, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(content)
+    safe_replace(tmp_p, yaml_path)
+    return yaml_path
+
+
+def _list_bandit_v2_checkpoints(root_dir):
+    if not root_dir or not os.path.isdir(root_dir):
+        return []
+    found = []
+    try:
+        for cur, _dirs, files in os.walk(root_dir):
+            for fn in files:
+                low = fn.lower()
+                if low.endswith(BANDIT_V2_MODEL_EXTS):
+                    full = os.path.join(cur, fn)
+                    try:
+                        if os.path.getsize(full) > 0:
+                            rank = 0 if 'multi' in low else (1 if 'bandit' in low else 2)
+                            found.append((rank, low, full))
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    found.sort()
+    return [x[2] for x in found]
+
+
+def _probe_bandit_v2_env(force=False):
+    paths = get_local_tools_paths()
+    py_exe = _find_pytorch_python()
+    reg_path = None
+    try:
+        reg = load_tool_registry()
+        entry = ((reg.get('tools') or {}).get('bandit_v2')) if isinstance(reg, dict) else None
+        if isinstance(entry, dict) and entry.get('path'):
+            ep = str(entry['path'])
+            if os.path.exists(ep):
+                reg_path = ep
+    except Exception:
+        pass
+
+    ckpt_candidates = []
+    if reg_path:
+        if os.path.isfile(reg_path) and reg_path.lower().endswith(BANDIT_V2_MODEL_EXTS):
+            ckpt_candidates.append(reg_path)
+        elif os.path.isdir(reg_path):
+            ckpt_candidates.extend(_list_bandit_v2_checkpoints(reg_path))
+    ckpt_candidates.extend(_list_bandit_v2_checkpoints(paths['banditModelsDir']))
+    ckpt_path = ckpt_candidates[0] if ckpt_candidates else None
+    model_dir = os.path.dirname(ckpt_path) if ckpt_path else paths['banditModelsDir']
+    cache_key = (py_exe, ckpt_path, paths['banditModelsDir'])
+
+    with _bandit_v2_lock:
+        if not force and _bandit_v2_cache['key'] == cache_key and isinstance(_bandit_v2_cache['snapshot'], dict):
+            return dict(_bandit_v2_cache['snapshot'])
+
+        torch_ready = False
+        torch_ver = None
+        cuda_ready = False
+        gpu_name = None
+        package_ready = False
+        soundfile_ready = False
+        numpy_ready = False
+        if py_exe and os.path.isfile(py_exe):
+            probe_code = (
+                "import json\n"
+                "r={'torchReady':False,'torchVer':None,'cudaReady':False,'gpuName':None,'packageReady':False,'soundfileReady':False,'numpyReady':False}\n"
+                "try:\n"
+                " import torch\n"
+                " r['torchReady']=True; r['torchVer']=str(getattr(torch,'__version__',''))\n"
+                " if torch.cuda.is_available():\n"
+                "  r['cudaReady']=True; r['gpuName']=str(torch.cuda.get_device_name(0))\n"
+                "except Exception: pass\n"
+                "for k,m in (('packageReady','bandit_infer'),('soundfileReady','soundfile'),('numpyReady','numpy')):\n"
+                " try: __import__(m); r[k]=True\n"
+                " except Exception: pass\n"
+                "print(json.dumps(r))\n"
+            )
+            try:
+                res = subprocess.run(
+                    [py_exe, '-c', probe_code],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    timeout=15,
+                    check=False,
+                    **_win_popen_kwargs()
+                )
+                if res.returncode == 0:
+                    lines = [ln.strip() for ln in res.stdout.decode('utf-8', errors='replace').splitlines() if ln.strip()]
+                    if lines:
+                        data = json.loads(lines[-1])
+                        if isinstance(data, dict):
+                            torch_ready = bool(data.get('torchReady'))
+                            torch_ver = data.get('torchVer')
+                            cuda_ready = bool(data.get('cudaReady'))
+                            gpu_name = data.get('gpuName')
+                            package_ready = bool(data.get('packageReady'))
+                            soundfile_ready = bool(data.get('soundfileReady'))
+                            numpy_ready = bool(data.get('numpyReady'))
+            except Exception:
+                pass
+
+        ckpt_ready = bool(ckpt_path and os.path.isfile(ckpt_path))
+        avail = bool(torch_ready and package_ready and soundfile_ready and numpy_ready and ckpt_ready)
+        if avail:
+            dev_lbl = gpu_name or ('CUDA' if cuda_ready else 'CPU')
+            detail = 'Ready ({} • {})'.format(dev_lbl, os.path.basename(ckpt_path))
+        elif package_ready and not ckpt_ready:
+            detail = 'bandit-infer ready — click Download Model to fetch checkpoint-multi.ckpt (~220 MB)'
+        elif ckpt_ready and not package_ready:
+            detail = 'Checkpoint found — install bandit-infer via Tools Setup PowerShell script'
+        else:
+            detail = 'Not installed — run BandIt v2 checkbox in Tools Setup (best Music/SFX quality)'
+
+        snap = {
+            'id': 'bandit_v2',
+            'label': 'BandIt v2 (DnR v3)',
+            'available': avail,
+            'packageReady': package_ready,
+            'soundfileReady': soundfile_ready,
+            'numpyReady': numpy_ready,
+            'checkpointReady': ckpt_ready,
+            'torchReady': torch_ready,
+            'torchVer': torch_ver,
+            'cudaReady': cuda_ready,
+            'gpuName': gpu_name,
+            'pythonPath': py_exe,
+            'checkpointPath': ckpt_path,
+            'modelDir': model_dir,
+            'path': ckpt_path or (py_exe if package_ready else None),
+            'modelName': os.path.basename(ckpt_path) if ckpt_path else 'checkpoint-multi.ckpt',
+            'detail': detail,
+        }
+        _bandit_v2_cache['key'] = cache_key
+        _bandit_v2_cache['snapshot'] = dict(snap)
+        return snap
+
+
+def _probe_demucs_dnr_env(force=False):
+    paths = get_local_tools_paths()
+    reg = load_tool_registry()
+    reg_tools = reg.get('tools') or {}
+    demucs_entry = reg_tools.get('demucs') or {}
+    demucs_path = str(demucs_entry.get('path')) if (isinstance(demucs_entry, dict) and demucs_entry.get('path') and os.path.exists(str(demucs_entry['path']))) else find_binary('demucs')
+    demucs_ready = bool(demucs_path and os.path.exists(demucs_path) and not str(demucs_path).lower().endswith('.app'))
+
+    repo_candidates = []
+    dnr_entry = reg_tools.get('demucs_dnr') or {}
+    if isinstance(dnr_entry, dict) and dnr_entry.get('path'):
+        ep = str(dnr_entry['path'])
+        if os.path.isdir(ep):
+            repo_candidates.append(ep)
+        elif os.path.isfile(ep):
+            repo_candidates.append(os.path.dirname(ep))
+    repo_candidates.append(paths['dnrModelsDir'])
+
+    repo_dir = paths['dnrModelsDir']
+    models = []
+    for rc in repo_candidates:
+        hits = _list_demucs_dnr_models(rc)
+        if hits:
+            repo_dir = rc
+            models = hits
+            break
+
+    model_names = [os.path.basename(p) for p in models]
+    model_count = len(models)
+    avail = bool(demucs_ready and model_count >= 1)
+    model_name = 'cdx23_dnr' if (model_count > 1 or os.path.isfile(os.path.join(repo_dir, 'cdx23_dnr.yaml'))) else (
+        (os.path.splitext(model_names[0])[0].rsplit('-', 1)[0]) if model_names else 'cdx23_dnr'
+    )
+    if avail:
+        detail = 'Ready (CDX23 DnR • {} checkpoint{})'.format(model_count, '' if model_count == 1 else 's')
+    elif demucs_ready and model_count == 0:
+        detail = 'Demucs CLI ready — click Download Model to fetch CDX23 DnR (~160 MB)'
+    elif model_count > 0 and not demucs_ready:
+        detail = 'Checkpoint found — register Demucs CLI in Tools Setup'
+    else:
+        detail = 'Not installed — click Download Model (uses existing Demucs CLI)'
+
+    return {
+        'id': 'demucs_dnr',
+        'label': 'Demucs4HT DnR (CDX23)',
+        'available': avail,
+        'demucsReady': demucs_ready,
+        'demucsPath': demucs_path,
+        'modelCount': model_count,
+        'modelNames': model_names,
+        'repoDir': repo_dir,
+        'modelName': model_name,
+        'path': (models[0] if models else None),
+        'detail': detail,
+    }
+
+
+def build_cinematic_stems_snapshot(force=False):
+    b = _probe_bandit_v2_env(force=force)
+    d = _probe_demucs_dnr_env(force=force)
+    if b.get('available'):
+        default_engine = 'bandit_v2'
+    elif d.get('available'):
+        default_engine = 'demucs_dnr'
+    else:
+        default_engine = 'bandit_v2'
+    return {
+        'bandit_v2': b,
+        'demucs_dnr': d,
+        'defaultEngine': default_engine,
+        'anyAvailable': bool(b.get('available') or d.get('available')),
+    }
+
+
 def _probe_upscaler_capabilities():
     threads = [
         threading.Thread(target=_ffmpeg_has_scale_cuda, daemon=True),
         threading.Thread(target=_ffmpeg_has_libplacebo, daemon=True),
         threading.Thread(target=_probe_pytorch_cuda_env, daemon=True),
+        threading.Thread(target=_probe_bandit_v2_env, daemon=True),
     ]
     for t in threads:
         t.start()
@@ -2217,6 +2829,9 @@ def refresh_tool_binaries(reprobe_hw=False):
         with _pytorch_cuda_lock:
             _pytorch_cuda_cache['key'] = None
             _pytorch_cuda_cache['snapshot'] = None
+        with _bandit_v2_lock:
+            _bandit_v2_cache['key'] = None
+            _bandit_v2_cache['snapshot'] = None
     if reprobe_hw and ffmpeg_path and (ffmpeg_path != prev_ffmpeg or not hw_support.get('probed') or not hw_support.get('h264_nvenc')):
         probe_hardware_encoders()
 
@@ -2349,6 +2964,39 @@ def _detect_default_tool_entry(tool_id, host_hw):
                 'warning': None if snap.get('available') else snap.get('detail'),
                 'version': snap.get('detail') or 'Detected on host',
                 'verified': bool(snap.get('available') and aval['compatible']),
+                'registeredAt': None,
+            }
+        return None
+    if tool_id == 'bandit_v2':
+        snap = _probe_bandit_v2_env()
+        if snap.get('checkpointPath') or snap.get('packageReady'):
+            cp = snap.get('checkpointPath')
+            is_local = bool(cp) and os.path.abspath(str(cp)).lower().startswith(os.path.abspath(get_local_tools_paths()['root']).lower() + os.sep)
+            return {
+                'tool': tool_id,
+                'path': cp or snap.get('pythonPath'),
+                'source': 'local_tools' if is_local else 'system',
+                'arch': 'cuda' if snap.get('cudaReady') else 'universal',
+                'rosettaWarning': False,
+                'warning': None if snap.get('available') else snap.get('detail'),
+                'version': snap.get('detail'),
+                'verified': bool(snap.get('available')),
+                'registeredAt': None,
+            }
+        return None
+    if tool_id == 'demucs_dnr':
+        snap = _probe_demucs_dnr_env()
+        if snap.get('modelCount', 0) > 0:
+            is_local = os.path.abspath(snap['repoDir']).lower().startswith(os.path.abspath(get_local_tools_paths()['root']).lower() + os.sep)
+            return {
+                'tool': tool_id,
+                'path': snap['repoDir'],
+                'source': 'local_tools' if is_local else 'system',
+                'arch': 'cuda' if host_hw.get('hasNvidiaGpu') else 'universal',
+                'rosettaWarning': False,
+                'warning': None if snap.get('available') else snap.get('detail'),
+                'version': snap.get('detail'),
+                'verified': bool(snap.get('available')),
                 'registeredAt': None,
             }
         return None
@@ -2601,6 +3249,20 @@ def _pick_tool_artifact(tool_id, files, bundles):
         if model_hits:
             return model_hits[0]
         return files[0] if len(files) == 1 else None
+    if tool_id == 'bandit_v2':
+        ckpt_hits = [f for f in files if f.lower().endswith(BANDIT_V2_MODEL_EXTS)]
+        if ckpt_hits:
+            ckpt_hits.sort(key=lambda p: (0 if 'multi' in os.path.basename(p).lower() else 1, os.path.basename(p).lower()))
+            return ckpt_hits[0]
+        return files[0] if len(files) == 1 else None
+    if tool_id == 'demucs_dnr':
+        th_hits = [f for f in files if f.lower().endswith('.th')]
+        if th_hits:
+            return th_hits
+        yaml_hits = [f for f in files if f.lower().endswith('.yaml')]
+        if yaml_hits:
+            return yaml_hits[0]
+        return files[0] if len(files) == 1 else None
     return None
 
 
@@ -2741,6 +3403,23 @@ def _install_tool_artifact(tool_id, artifact_path, orig_filename='', extra_searc
             shutil.copy2(artifact_path, dest)
         return dest
 
+    if tool_id == 'bandit_v2' and low.endswith(BANDIT_V2_MODEL_EXTS):
+        os.makedirs(paths['banditModelsDir'], exist_ok=True)
+        clean_leaf = _strip_tool_upload_prefix(orig_filename or leaf_name) or 'checkpoint-multi.ckpt'
+        dest = os.path.join(paths['banditModelsDir'], clean_leaf)
+        if os.path.abspath(artifact_path) != os.path.abspath(dest):
+            shutil.copy2(artifact_path, dest)
+        return dest
+
+    if tool_id == 'demucs_dnr' and low.endswith(DEMUCS_DNR_MODEL_EXTS):
+        os.makedirs(paths['dnrModelsDir'], exist_ok=True)
+        clean_leaf = _normalize_demucs_dnr_filename(_strip_tool_upload_prefix(orig_filename or leaf_name) or leaf_name)
+        dest = os.path.join(paths['dnrModelsDir'], clean_leaf)
+        if os.path.abspath(artifact_path) != os.path.abspath(dest):
+            shutil.copy2(artifact_path, dest)
+        _sync_demucs_dnr_repo_yaml(paths['dnrModelsDir'])
+        return dest
+
     if tool_id in ('ffmpeg', 'ffprobe'):
         ext = '.exe' if (low.endswith('.exe') or sys.platform == 'win32') else ''
         target_name = tool_id + ext
@@ -2845,13 +3524,18 @@ def process_tool_registration_source(tool_id, source_path, orig_filename=''):
                 refresh_tool_binaries(reprobe_hw=False)
                 return {'ok': True, 'entry': rec, 'hostHardware': host_hw, 'registry': build_tool_registry_snapshot()}
 
-            if tool_id in ('mpv_shaders', 'pytorch_cuda'):
-                has_target = (
-                    any(f.lower().endswith('.glsl') for f in os.listdir(source_path))
-                    if tool_id == 'mpv_shaders'
-                    else bool(_list_pytorch_models_in_dir(source_path))
-                )
+            if tool_id in ('mpv_shaders', 'pytorch_cuda', 'bandit_v2', 'demucs_dnr'):
+                if tool_id == 'mpv_shaders':
+                    has_target = any(f.lower().endswith('.glsl') for f in os.listdir(source_path))
+                elif tool_id == 'pytorch_cuda':
+                    has_target = bool(_list_pytorch_models_in_dir(source_path))
+                elif tool_id == 'bandit_v2':
+                    has_target = bool(_list_bandit_v2_checkpoints(source_path))
+                else:
+                    has_target = bool(_list_demucs_dnr_models(source_path))
                 if has_target:
+                    if tool_id == 'demucs_dnr':
+                        _sync_demucs_dnr_repo_yaml(source_path)
                     rec, ver = _register_and_verify_single_tool(tool_id, source_path, orig_filename=clean_name, source_kind='linked_dir', direct_dir=True)
                     if not rec:
                         return {'ok': False, 'status': 400, 'error': ver.get('error'), 'archMismatch': bool(ver.get('archMismatch')), 'detectedArch': ver.get('arch'), 'hostHardware': host_hw}
@@ -2929,6 +3613,18 @@ def process_tool_registration_source(tool_id, source_path, orig_filename=''):
                 save_tool_registry_atomic(reg)
                 return {'ok': True, 'entry': last_rec, 'hostHardware': host_hw, 'registry': build_tool_registry_snapshot()}
 
+            if tool_id == 'demucs_dnr' and isinstance(artifact, list):
+                paths = get_local_tools_paths()
+                os.makedirs(paths['dnrModelsDir'], exist_ok=True)
+                for th_p in artifact:
+                    _install_tool_artifact('demucs_dnr', th_p, orig_filename=os.path.basename(th_p))
+                _sync_demucs_dnr_repo_yaml(paths['dnrModelsDir'])
+                rec, ver = _register_and_verify_single_tool('demucs_dnr', paths['dnrModelsDir'], orig_filename='dnr', source_kind='local_tools', direct_dir=True)
+                if not rec:
+                    return {'ok': False, 'status': 400, 'error': ver.get('error'), 'hostHardware': host_hw}
+                refresh_tool_binaries(reprobe_hw=True)
+                return {'ok': True, 'entry': rec, 'hostHardware': host_hw, 'registry': build_tool_registry_snapshot()}
+
             if not artifact:
                 return {'ok': False, 'status': 400, 'error': 'Could not locate {} binary inside archive {}'.format(tool_id, clean_name)}
             rec, ver = _register_and_verify_single_tool(
@@ -2975,7 +3671,7 @@ def process_tool_registration_source(tool_id, source_path, orig_filename=''):
             if not rec:
                 return {'ok': False, 'status': 400, 'error': ver.get('error'), 'archMismatch': bool(ver.get('archMismatch')), 'detectedArch': ver.get('arch'), 'hostHardware': host_hw}
 
-        refresh_tool_binaries(reprobe_hw=(tool_id in ('ffmpeg', 'pytorch_cuda') or companion_tool == 'ffmpeg'))
+        refresh_tool_binaries(reprobe_hw=(tool_id in ('ffmpeg', 'pytorch_cuda', 'bandit_v2', 'demucs_dnr') or companion_tool == 'ffmpeg'))
         return {
             'ok': True,
             'entry': rec,
@@ -13240,12 +13936,604 @@ def normalize_master_settings(raw, preset_name=None):
     }
 
 
-def normalize_stem_gains(raw):
+def normalize_stem_gains(raw, mode='music4'):
     d = raw if isinstance(raw, dict) else {}
+    keys = CINEMATIC_STEM_KEYS if mode == 'cinematic3' else MUSIC_STEM_KEYS
     return {
         k: round(_clamp_num(d.get(k, 0.0), -24.0, 12.0, 0.0), 2)
-        for k in ('vocals', 'drums', 'bass', 'other')
+        for k in keys
     }
+
+
+def normalize_stem_mutes(raw, mode='music4'):
+    d = raw if isinstance(raw, dict) else {}
+    keys = CINEMATIC_STEM_KEYS if mode == 'cinematic3' else MUSIC_STEM_KEYS
+    out = {}
+    for k in keys:
+        v = d.get(k, False)
+        out[k] = bool(v) if not isinstance(v, str) else v.strip().lower() in ('1', 'true', 'yes', 'on')
+    return out
+
+
+def normalize_cinematic_mix_spec(raw):
+    d = raw if isinstance(raw, dict) else {}
+    out = {}
+    for k in CINEMATIC_STEM_KEYS:
+        entry = d.get(k) if isinstance(d.get(k), dict) else {}
+        g = round(_clamp_num(entry.get('gainDb', d.get(k + 'Gain', 0.0)), -24.0, 12.0, 0.0), 2)
+        m_raw = entry.get('muted', d.get(k + 'Muted', False))
+        m = bool(m_raw) if not isinstance(m_raw, str) else m_raw.strip().lower() in ('1', 'true', 'yes', 'on')
+        out[k] = {'gainDb': g, 'muted': m}
+    return out
+
+
+def _build_smart_mix_suffix(mix_spec):
+    active = [k for k in CINEMATIC_STEM_KEYS if not mix_spec.get(k, {}).get('muted')]
+    if active == ['sfx']:
+        return 'sfx_only'
+    if active == ['dialogue', 'sfx']:
+        return 'no_music'
+    if active == ['dialogue']:
+        return 'dialogue_only'
+    if active == ['music']:
+        return 'music_only'
+    return 'stems_mix'
+
+
+def _find_cinematic_stems_in_dir(root_dir):
+    found = {}
+    alias_map = {
+        'dialogue.wav': 'dialogue',
+        'dialog.wav': 'dialogue',
+        'speech.wav': 'dialogue',
+        'vocals.wav': 'dialogue',
+        'dx.wav': 'dialogue',
+        'music.wav': 'music',
+        'mx.wav': 'music',
+        'sfx.wav': 'sfx',
+        'effect.wav': 'sfx',
+        'effects.wav': 'sfx',
+        'fx.wav': 'sfx',
+    }
+    for cur, _dirs, files in os.walk(root_dir):
+        for fn in files:
+            key = alias_map.get(fn.lower())
+            if key and key not in found:
+                fp = os.path.join(cur, fn)
+                try:
+                    if os.path.getsize(fp) > 0:
+                        found[key] = fp
+                except OSError:
+                    pass
+    return found
+
+
+def _measure_wav_levels(wav_path):
+    try:
+        stderr_text = _run_ffmpeg_master_cmd([
+            '-hide_banner', '-nostats', '-i', wav_path, '-vn',
+            '-af', 'volumedetect', '-f', 'null', '-'
+        ], timeout_sec=120)
+    except Exception:
+        return {'rmsDb': None, 'peakDb': None}
+    m_rms = re.search(r'mean_volume:\s*(-?\d+(?:\.\d+)?|-inf)\s*dB', stderr_text)
+    m_pk = re.search(r'max_volume:\s*(-?\d+(?:\.\d+)?|-inf)\s*dB', stderr_text)
+
+    def _parse(m):
+        if not m:
+            return None
+        s = m.group(1)
+        if s == '-inf':
+            return -96.0
+        try:
+            v = float(s)
+            return round(v, 1) if math.isfinite(v) else None
+        except Exception:
+            return None
+
+    return {'rmsDb': _parse(m_rms), 'peakDb': _parse(m_pk)}
+
+
+def _render_stems_mix_wav(stems_f32_map, mix_spec, out_wav_path):
+    active = []
+    for k in CINEMATIC_STEM_KEYS:
+        spec = mix_spec.get(k) or {}
+        if not spec.get('muted') and k in stems_f32_map and os.path.isfile(str(stems_f32_map[k])):
+            active.append((k, str(stems_f32_map[k]), float(spec.get('gainDb', 0.0))))
+    if not active:
+        raise ValueError('At least one stem must remain unmuted.')
+    args = ['-hide_banner', '-loglevel', 'error', '-y']
+    fc_lines = []
+    mix_pads = []
+    for idx, (_k, path, gain_db) in enumerate(active):
+        args.extend(['-i', path])
+        pad = 'cs{}'.format(idx)
+        fc_lines.append('[{}:a]volume={}dB[{}]'.format(idx, fmt_num_trim(gain_db, 2), pad))
+        mix_pads.append('[{}]'.format(pad))
+    if len(active) == 1:
+        fc_lines.append('{}aresample=48000[csmix]'.format(mix_pads[0]))
+    else:
+        fc_lines.append('{}amix=inputs={}:normalize=0:dropout_transition=0,aresample=48000[csmix]'.format(
+            ''.join(mix_pads), len(active)
+        ))
+    tmp_out = out_wav_path + '.tmp_' + secrets.token_hex(3) + '.wav'
+    try:
+        _run_ffmpeg_master_cmd(args + [
+            '-filter_complex', ';'.join(fc_lines),
+            '-map', '[csmix]',
+            '-ac', '2', '-ar', '48000', '-c:a', 'pcm_f32le',
+            tmp_out,
+        ])
+        safe_replace(tmp_out, out_wav_path)
+    except Exception:
+        if os.path.exists(tmp_out):
+            try:
+                safe_unlink(tmp_out)
+            except Exception:
+                pass
+        raise
+    return out_wav_path
+
+
+def _terminate_popen_gracefully(proc):
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=3)
+        return
+    except Exception:
+        pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
+def _run_subprocess_with_cancel(cmd, timeout_sec=1800, cancel_event=None, progress_cb=None, proc_cb=None):
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **_win_popen_kwargs()
+    )
+    if proc_cb:
+        proc_cb(proc)
+    stdout_chunks = []
+    stderr_chunks = []
+
+    def _read_stream(stream, buf, is_err):
+        try:
+            for raw_line in iter(stream.readline, b''):
+                buf.append(raw_line)
+                if is_err and progress_cb:
+                    txt = raw_line.decode('utf-8', errors='replace').strip()
+                    m = re.search(r'progress_pct=(\d+)', txt)
+                    if m:
+                        try:
+                            progress_cb(max(0, min(100, int(m.group(1)))))
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+        finally:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    t_out = threading.Thread(target=_read_stream, args=(proc.stdout, stdout_chunks, False), daemon=True)
+    t_err = threading.Thread(target=_read_stream, args=(proc.stderr, stderr_chunks, True), daemon=True)
+    t_out.start()
+    t_err.start()
+
+    deadline = time.monotonic() + float(timeout_sec)
+    while proc.poll() is None:
+        if cancel_event and cancel_event.is_set():
+            _terminate_popen_gracefully(proc)
+            t_out.join(timeout=2)
+            t_err.join(timeout=2)
+            raise RuntimeError('Cancelled by user')
+        if time.monotonic() > deadline:
+            _terminate_popen_gracefully(proc)
+            t_out.join(timeout=2)
+            t_err.join(timeout=2)
+            raise RuntimeError('Process timed out after {}s'.format(int(timeout_sec)))
+        time.sleep(0.15)
+
+    t_out.join(timeout=4)
+    t_err.join(timeout=4)
+    return (
+        proc.returncode,
+        b''.join(stdout_chunks).decode('utf-8', errors='replace'),
+        b''.join(stderr_chunks).decode('utf-8', errors='replace'),
+    )
+
+
+def _run_cinematic_separation_engine(input_wav_48k, out_dir, engine, hw, cancel_event=None, progress_cb=None, proc_cb=None):
+    os.makedirs(out_dir, exist_ok=True)
+    warnings = []
+    snap = build_cinematic_stems_snapshot(force=False)
+    eff_engine = engine
+    if eff_engine not in CINEMATIC_STEM_SLOTS:
+        eff_engine = snap.get('defaultEngine') or 'bandit_v2'
+
+    if eff_engine == 'bandit_v2':
+        b = snap['bandit_v2']
+        if not b.get('available'):
+            raise RuntimeError(b.get('detail') or 'BandIt v2 (DnR v3) is not installed yet.')
+        script_path = _ensure_bandit_dnr_script()
+        py_exe = b['pythonPath']
+        weights_dir = b.get('modelDir') or get_local_tools_paths()['banditModelsDir']
+        ckpt_path = b.get('checkpointPath') or ''
+        devices = ['cuda', 'cpu'] if b.get('cudaReady') else ['cpu']
+        last_err = ''
+        ok = False
+        used_dev = devices[0]
+        for idx, dev in enumerate(devices):
+            cmd = [
+                py_exe, script_path,
+                '--input', input_wav_48k,
+                '--output-dir', out_dir,
+                '--model', BANDIT_V2_MODEL_CATALOG['model_id'],
+                '--weights-dir', weights_dir,
+                '--device', dev,
+            ]
+            if ckpt_path and os.path.isfile(ckpt_path):
+                cmd.extend(['--checkpoint', ckpt_path])
+            rc, out_t, err_t = _run_subprocess_with_cancel(
+                cmd, timeout_sec=1800, cancel_event=cancel_event, progress_cb=progress_cb, proc_cb=proc_cb
+            )
+            if rc == 0:
+                ok = True
+                used_dev = dev
+                if idx > 0:
+                    warnings.append('BandIt v2 CUDA run fell back to CPU mode.')
+                break
+            last_err = (err_t or out_t or '').strip()
+        if not ok:
+            raise RuntimeError('BandIt v2 separation failed: {}'.format('\n'.join(last_err.splitlines()[-6:]) or 'unknown error'))
+        stems = _find_cinematic_stems_in_dir(out_dir)
+        if len(stems) < 3:
+            raise RuntimeError('BandIt v2 finished but did not produce all 3 stems (dialogue, music, sfx). Found: {}'.format(list(stems.keys())))
+        return stems, 'bandit_v2 ({})'.format(used_dev), warnings
+
+    # demucs_dnr
+    d = snap['demucs_dnr']
+    if not d.get('available'):
+        raise RuntimeError(d.get('detail') or 'Demucs4HT DnR (CDX23) is not installed yet.')
+    repo_dir = d['repoDir']
+    _sync_demucs_dnr_repo_yaml(repo_dir)
+    model_name = 'cdx23_dnr' if os.path.isfile(os.path.join(repo_dir, 'cdx23_dnr.yaml')) else d.get('modelName') or 'cdx23_dnr'
+    base_cmd = _build_tool_exec_prefix(d['demucsPath'])
+    jobs_n = max(1, int((hw or {}).get('recommendedJobs') or 2))
+    seg_len = int((hw or {}).get('recommendedSegment') or 7)
+    has_gpu = bool((hw or {}).get('hasNvidiaGpu') or (hw or {}).get('stemDevice') == 'cuda')
+
+    def _build_flags(dev, with_seg):
+        f = ['--repo', repo_dir, '-n', model_name, '--float32', '-d', dev, '--jobs', str(jobs_n)]
+        if with_seg:
+            f.extend(['--segment', str(seg_len)])
+        f.extend(['-o', out_dir, input_wav_48k])
+        return f
+
+    devices = ['cuda', 'cpu'] if has_gpu else ['cpu']
+    ok = False
+    used_dev = devices[0]
+    last_err = ''
+    for idx, dev in enumerate(devices):
+        for with_seg in (True, False):
+            if progress_cb:
+                progress_cb(15 if idx == 0 else 25)
+            rc, out_t, err_t = _run_subprocess_with_cancel(
+                base_cmd + _build_flags(dev, with_seg),
+                timeout_sec=1800,
+                cancel_event=cancel_event,
+                progress_cb=progress_cb,
+                proc_cb=proc_cb,
+            )
+            if rc == 0:
+                ok = True
+                used_dev = dev
+                if idx > 0:
+                    warnings.append('Demucs4HT DnR CUDA run fell back to CPU mode.')
+                break
+            combined = (err_t or out_t or '').strip()
+            last_err = combined
+            if with_seg and 'maximum segment' in combined.lower():
+                continue
+            break
+        if ok:
+            break
+    if not ok:
+        raise RuntimeError('Demucs4HT DnR separation failed: {}'.format('\n'.join(last_err.splitlines()[-6:]) or 'unknown error'))
+    stems = _find_cinematic_stems_in_dir(out_dir)
+    if len(stems) < 3:
+        raise RuntimeError('Demucs4HT DnR finished but did not produce all 3 stems (dialogue, music, sfx). Found: {}'.format(list(stems.keys())))
+    return stems, 'demucs_dnr ({})'.format(used_dev), warnings
+
+
+def _update_stems_job(job_id, **fields):
+    with stems_jobs_lock:
+        j = stems_jobs.get(job_id)
+        if j is not None:
+            j.update(fields)
+
+
+def _run_stem_separation_worker(job_id, plan):
+    proj_id = plan['projectId']
+    job_dir = plan['jobDir']
+    os.makedirs(job_dir, exist_ok=True)
+    with stems_jobs_lock:
+        rt = stems_job_runtime.get(job_id) or {}
+    cancel_event = rt.get('cancelEvent')
+    warnings = []
+
+    def set_proc(proc):
+        with stems_jobs_lock:
+            r = stems_job_runtime.get(job_id)
+            if r is not None:
+                r['proc'] = proc
+
+    try:
+        input_f32 = os.path.join(job_dir, 'input_f32.wav')
+        orig_preview = os.path.join(job_dir, 'original_preview.wav')
+        orig_peaks = os.path.join(job_dir, 'original_peaks.json')
+
+        _update_stems_job(job_id, stage='decode', stageLabel='Stage 1/3: Decoding to 48 kHz 32-bit float...', percent=10)
+        _run_ffmpeg_master_cmd([
+            '-hide_banner', '-loglevel', 'error', '-y',
+            '-i', plan['inputPath'],
+            '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_f32le',
+            input_f32,
+        ])
+        if cancel_event and cancel_event.is_set():
+            raise RuntimeError('Cancelled by user')
+        _run_ffmpeg_master_cmd([
+            '-hide_banner', '-loglevel', 'error', '-y',
+            '-i', input_f32,
+            '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s24le',
+            orig_preview,
+        ])
+        generate_waveform_peaks(input_f32, orig_peaks, target_bins=600)
+        orig_levels = _measure_wav_levels(input_f32)
+
+        proj_q = urllib.parse.quote(proj_id, safe='')
+        job_q = urllib.parse.quote(job_id, safe='')
+        _update_stems_job(
+            job_id,
+            stage='separate',
+            stageLabel='Stage 2/3: Separating Dialogue, Music & SFX ({})...'.format(
+                'BandIt v2 DnR v3' if plan['engine'] == 'bandit_v2' else 'Demucs4HT DnR CDX23'
+            ),
+            percent=22,
+            origPreviewPath=orig_preview,
+            origPeaksPath=orig_peaks,
+            originalAudioUrl='/api/projects/{}/stems/{}/audio/original'.format(proj_q, job_q),
+            originalPeaksUrl='/api/projects/{}/stems/{}/peaks/original'.format(proj_q, job_q),
+            levels={'original': orig_levels},
+        )
+
+        raw_out_dir = os.path.join(job_dir, 'raw_stems')
+
+        def on_prog(p):
+            mapped = int(round(22 + 56 * (max(0, min(100, p)) / 100.0)))
+            _update_stems_job(job_id, percent=mapped)
+
+        stems_raw, engine_used, eng_warns = _run_cinematic_separation_engine(
+            input_f32, raw_out_dir, plan['engine'], plan['hardware'],
+            cancel_event=cancel_event, progress_cb=on_prog, proc_cb=set_proc,
+        )
+        warnings.extend(eng_warns)
+
+        if cancel_event and cancel_event.is_set():
+            raise RuntimeError('Cancelled by user')
+
+        _update_stems_job(job_id, stage='finalize', stageLabel='Stage 3/3: Preparing synchronized stem previews & peaks...', percent=82, warnings=list(warnings))
+
+        stem_f32_paths = {}
+        stem_preview_paths = {}
+        stem_peaks_paths = {}
+        stem_audio_urls = {}
+        stem_peaks_urls = {}
+        levels = {'original': orig_levels}
+
+        for idx, sk in enumerate(CINEMATIC_STEM_KEYS):
+            src_stem = stems_raw[sk]
+            f32_p = os.path.join(job_dir, '{}_f32.wav'.format(sk))
+            prev_p = os.path.join(job_dir, '{}_preview.wav'.format(sk))
+            peaks_p = os.path.join(job_dir, '{}_peaks.json'.format(sk))
+            _run_ffmpeg_master_cmd([
+                '-hide_banner', '-loglevel', 'error', '-y',
+                '-i', src_stem,
+                '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_f32le',
+                f32_p,
+            ])
+            _run_ffmpeg_master_cmd([
+                '-hide_banner', '-loglevel', 'error', '-y',
+                '-i', f32_p,
+                '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s24le',
+                prev_p,
+            ])
+            generate_waveform_peaks(f32_p, peaks_p, target_bins=500)
+            levels[sk] = _measure_wav_levels(f32_p)
+            stem_f32_paths[sk] = f32_p
+            stem_preview_paths[sk] = prev_p
+            stem_peaks_paths[sk] = peaks_p
+            stem_audio_urls[sk] = '/api/projects/{}/stems/{}/audio/{}'.format(proj_q, job_q, sk)
+            stem_peaks_urls[sk] = '/api/projects/{}/stems/{}/peaks/{}'.format(proj_q, job_q, sk)
+            _update_stems_job(job_id, percent=86 + idx * 4)
+
+        _update_stems_job(
+            job_id,
+            status='completed',
+            stage='completed',
+            stageLabel='Separation complete ({})'.format(engine_used),
+            percent=100,
+            engineUsed=engine_used,
+            warnings=warnings,
+            levels=levels,
+            stemAudioUrls=stem_audio_urls,
+            stemPeaksUrls=stem_peaks_urls,
+            stemF32Paths=stem_f32_paths,
+            stemPreviewPaths=stem_preview_paths,
+            stemPeaksPaths=stem_peaks_paths,
+            completedAt=iso_now(),
+        )
+    except Exception as exc:
+        cancelled = bool(cancel_event and cancel_event.is_set())
+        _update_stems_job(
+            job_id,
+            status='cancelled' if cancelled else 'failed',
+            stage='cancelled' if cancelled else 'failed',
+            stageLabel='Cancelled' if cancelled else 'Separation failed',
+            error=None if cancelled else (str(exc) or 'Stem separation failed'),
+            warnings=warnings,
+            completedAt=iso_now(),
+        )
+    finally:
+        set_proc(None)
+
+
+def _update_stems_download_job(dl_id, **fields):
+    with stems_download_jobs_lock:
+        j = stems_download_jobs.get(dl_id)
+        if j is not None:
+            j.update(fields)
+
+
+def _download_url_to_file(url, dest_path, expected_sha256_prefix=None, cancel_event=None, progress_cb=None):
+    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+    tmp_path = dest_path + '.dl_' + secrets.token_hex(4)
+    hasher = hashlib.sha256()
+    req = urllib.request.Request(url, headers={'User-Agent': 'gCut-W/1.26.0'})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            total_raw = resp.headers.get('Content-Length')
+            total_bytes = int(total_raw) if (total_raw and total_raw.isdigit()) else 0
+            downloaded = 0
+            with open(tmp_path, 'wb') as out_f:
+                while True:
+                    if cancel_event and cancel_event.is_set():
+                        raise RuntimeError('Download cancelled by user')
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    out_f.write(chunk)
+                    hasher.update(chunk)
+                    downloaded += len(chunk)
+                    if progress_cb:
+                        progress_cb(downloaded, total_bytes)
+        if not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) <= 0:
+            raise RuntimeError('Downloaded file was empty.')
+        if expected_sha256_prefix:
+            actual = hasher.hexdigest().lower()
+            if not actual.startswith(expected_sha256_prefix.lower()):
+                raise RuntimeError('Checksum mismatch (expected prefix {}, got {}).'.format(expected_sha256_prefix, actual[:12]))
+        safe_replace(tmp_path, dest_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                safe_unlink(tmp_path)
+            except Exception:
+                pass
+        raise
+
+
+def _run_cinematic_model_download_worker(dl_id, engine_mode):
+    with stems_download_jobs_lock:
+        rt = stems_download_runtime.get(dl_id) or {}
+    cancel_event = rt.get('cancelEvent')
+    paths = get_local_tools_paths()
+    try:
+        if engine_mode == 'bandit_v2':
+            os.makedirs(paths['banditModelsDir'], exist_ok=True)
+            dest = os.path.join(paths['banditModelsDir'], BANDIT_V2_MODEL_CATALOG['filename'])
+            _update_stems_download_job(dl_id, stageLabel='Downloading BandIt v2 DnR v3 checkpoint...', percent=2)
+
+            def _cb(got, tot):
+                pct = int(round(min(98, (got / float(tot)) * 96))) if tot > 0 else 15
+                mb_got = got / (1024.0 * 1024.0)
+                mb_tot = tot / (1024.0 * 1024.0) if tot > 0 else BANDIT_V2_MODEL_CATALOG['approx_mb']
+                _update_stems_download_job(
+                    dl_id,
+                    downloadedBytes=got,
+                    totalBytes=tot,
+                    percent=max(2, pct),
+                    stageLabel='Downloading checkpoint-multi.ckpt ({:.1f} / {:.0f} MB)...'.format(mb_got, mb_tot),
+                )
+
+            _download_url_to_file(BANDIT_V2_MODEL_CATALOG['url'], dest, cancel_event=cancel_event, progress_cb=_cb)
+            refresh_tool_binaries(reprobe_hw=True)
+            reg_snap = build_tool_registry_snapshot(run_live_verify=False)
+            cs_snap = build_cinematic_stems_snapshot(force=True)
+            _update_stems_download_job(
+                dl_id,
+                status='completed',
+                percent=100,
+                stageLabel='BandIt v2 checkpoint downloaded.',
+                registry=reg_snap,
+                cinematicStems=cs_snap,
+                completedAt=iso_now(),
+            )
+            return
+
+        # demucs_dnr or demucs_dnr_ensemble
+        os.makedirs(paths['dnrModelsDir'], exist_ok=True)
+        keys = ['cdx23_a'] if engine_mode == 'demucs_dnr' else ['cdx23_a', 'cdx23_b', 'cdx23_c']
+        for idx, k in enumerate(keys):
+            meta = DEMUCS_DNR_MODEL_CATALOG[k]
+            dest = os.path.join(paths['dnrModelsDir'], meta['filename'])
+            base_pct = int(round((idx / float(len(keys))) * 95))
+            span_pct = 95.0 / float(len(keys))
+
+            def _cb_dnr(got, tot, _idx=idx, _meta=meta, _base=base_pct, _span=span_pct):
+                frac = (got / float(tot)) if tot > 0 else 0.1
+                pct = int(round(min(98, _base + frac * _span)))
+                mb_got = got / (1024.0 * 1024.0)
+                mb_tot = tot / (1024.0 * 1024.0) if tot > 0 else _meta['approx_mb']
+                _update_stems_download_job(
+                    dl_id,
+                    downloadedBytes=got,
+                    totalBytes=tot,
+                    percent=max(2, pct),
+                    stageLabel='Downloading {} ({}/{}) — {:.1f} / {:.0f} MB...'.format(
+                        _meta['filename'], _idx + 1, len(keys), mb_got, mb_tot
+                    ),
+                )
+
+            _download_url_to_file(
+                meta['url'], dest,
+                expected_sha256_prefix=meta['sha256_prefix'],
+                cancel_event=cancel_event,
+                progress_cb=_cb_dnr,
+            )
+        _sync_demucs_dnr_repo_yaml(paths['dnrModelsDir'])
+        refresh_tool_binaries(reprobe_hw=True)
+        reg_snap = build_tool_registry_snapshot(run_live_verify=False)
+        cs_snap = build_cinematic_stems_snapshot(force=True)
+        _update_stems_download_job(
+            dl_id,
+            status='completed',
+            percent=100,
+            stageLabel='Demucs4HT DnR (CDX23) model ready.',
+            registry=reg_snap,
+            cinematicStems=cs_snap,
+            completedAt=iso_now(),
+        )
+    except Exception as exc:
+        cancelled = bool(cancel_event and cancel_event.is_set())
+        _update_stems_download_job(
+            dl_id,
+            status='cancelled' if cancelled else 'failed',
+            stageLabel='Download cancelled' if cancelled else 'Download failed',
+            error=None if cancelled else (str(exc) or 'Model download failed'),
+            completedAt=iso_now(),
+        )
 
 
 def parse_loudnorm_json(stderr_text):
@@ -13472,75 +14760,111 @@ def _run_master_pipeline_worker(job_id, plan):
 
         current_wav = stage1_wav
 
-        # Stage 2: Optional hardware-aware Stem Separation + Re-Balancing
+        # Stage 2: Optional hardware-aware Stem Separation + Re-Balancing (4-Stem Demucs or 3-Stem Cinematic DnR)
         if plan.get('useStems'):
-            _update_master_job(
-                job_id,
-                stage='stage2_stems',
-                stageLabel='Stage 2/4: Separating 4 stems ({})...'.format(hw.get('stemModeLabel') or 'CPU'),
-                percent=30,
-            )
-            stems_out_dir = os.path.join(job_dir, 'stems')
-            os.makedirs(stems_out_dir, exist_ok=True)
-            demucs_exe = plan['demucsPath']
-            base_cmd = _build_tool_exec_prefix(demucs_exe)
-            jobs_n = max(1, int(hw.get('recommendedJobs') or 2))
-            seg_len = int(hw.get('recommendedSegment') or 7)
-
-            if hw.get('hasNvidiaGpu') or hw.get('stemDevice') == 'cuda':
-                attempt_flags = [
-                    ['-d', 'cuda', '--jobs', str(jobs_n), '--segment', str(seg_len), '-o', stems_out_dir, current_wav],
-                    ['-d', 'cpu', '--jobs', str(jobs_n), '--segment', str(seg_len), '-o', stems_out_dir, current_wav],
-                ]
-            else:
-                attempt_flags = [
-                    ['-d', 'cpu', '--jobs', str(jobs_n), '--segment', str(seg_len), '-o', stems_out_dir, current_wav],
-                ]
-
-            demucs_ok = False
-            demucs_args_used = []
-            last_demucs_err = ''
-            for idx, flags in enumerate(attempt_flags):
-                cmd = base_cmd + flags
-                demucs_args_used = list(flags)
-                res = subprocess.run(
-                    cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800, check=False, **_win_popen_kwargs()
+            stem_mode = plan.get('stemMode') or 'music4'
+            stem_mutes = plan.get('stemMutes') or {}
+            if stem_mode == 'cinematic3':
+                stem_engine = plan.get('stemEngine') or 'auto'
+                _update_master_job(
+                    job_id,
+                    stage='stage2_stems',
+                    stageLabel='Stage 2/4: Separating Dialogue, Music & SFX ({})...'.format(
+                        'BandIt v2 DnR v3' if stem_engine == 'bandit_v2' else ('Demucs4HT DnR CDX23' if stem_engine == 'demucs_dnr' else 'Cinematic DnR')
+                    ),
+                    percent=30,
                 )
-                if res.returncode == 0:
-                    demucs_ok = True
-                    if idx > 0:
-                        warnings.append('NVIDIA CUDA stem execution fell back to multi-threaded CPU mode (verify CUDA PyTorch is installed in local_tools\\venv).')
-                    break
-                last_demucs_err = (res.stderr or res.stdout or b'').decode('utf-8', errors='replace').strip()
+                stems_out_dir = os.path.join(job_dir, 'stems_dnr')
 
-            if not demucs_ok:
-                raise RuntimeError('Stem separation failed: {}'.format('\n'.join(last_demucs_err.splitlines()[-6:]) or 'unknown error'))
+                def _on_m_prog(p):
+                    _update_master_job(job_id, percent=int(round(30 + 20 * (max(0, min(100, p)) / 100.0))))
 
-            _update_master_job(job_id, demucsArgsUsed=demucs_args_used, percent=48)
-            stems_map = _find_demucs_stems_in_dir(stems_out_dir)
-            ordered_stems = [(k, stems_map[k]) for k in ('vocals', 'drums', 'bass', 'other') if k in stems_map]
-            if not ordered_stems:
-                raise RuntimeError('Demucs completed but produced no recognized stem WAV files in {}'.format(stems_out_dir))
+                stems_map, eng_used, eng_warns = _run_cinematic_separation_engine(
+                    current_wav, stems_out_dir, stem_engine, hw, progress_cb=_on_m_prog
+                )
+                warnings.extend(eng_warns)
+                mix_spec = {
+                    k: {'gainDb': stem_gains.get(k, 0.0), 'muted': bool(stem_mutes.get(k))}
+                    for k in CINEMATIC_STEM_KEYS
+                }
+                _render_stems_mix_wav(stems_map, mix_spec, stage2_wav)
+                _update_master_job(job_id, demucsArgsUsed=[eng_used], percent=50)
+                current_wav = stage2_wav
+            else:
+                _update_master_job(
+                    job_id,
+                    stage='stage2_stems',
+                    stageLabel='Stage 2/4: Separating 4 stems ({})...'.format(hw.get('stemModeLabel') or 'CPU'),
+                    percent=30,
+                )
+                stems_out_dir = os.path.join(job_dir, 'stems')
+                os.makedirs(stems_out_dir, exist_ok=True)
+                demucs_exe = plan['demucsPath']
+                base_cmd = _build_tool_exec_prefix(demucs_exe)
+                jobs_n = max(1, int(hw.get('recommendedJobs') or 2))
+                seg_len = int(hw.get('recommendedSegment') or 7)
 
-            sum_args = ['-hide_banner', '-loglevel', 'error', '-y']
-            fc_lines = []
-            mix_pads = []
-            for s_idx, (stem_name, stem_path) in enumerate(ordered_stems):
-                sum_args.extend(['-i', stem_path])
-                gain_db = stem_gains.get(stem_name, 0.0)
-                pad = 's{}'.format(s_idx)
-                fc_lines.append('[{}:a]volume={}dB[{}]'.format(s_idx, fmt_num_trim(gain_db, 2), pad))
-                mix_pads.append('[{}]'.format(pad))
-            fc_lines.append('{}amix=inputs={}:normalize=0:dropout_transition=0,aresample=48000[stemsum]'.format(
-                ''.join(mix_pads), len(ordered_stems)
-            ))
-            _run_ffmpeg_master_cmd(sum_args + [
-                '-filter_complex', ';'.join(fc_lines),
-                '-map', '[stemsum]',
-                '-ac', '2', '-ar', '48000', '-c:a', 'pcm_f32le',
-                stage2_wav,
-            ])
-            current_wav = stage2_wav
+                if hw.get('hasNvidiaGpu') or hw.get('stemDevice') == 'cuda':
+                    attempt_flags = [
+                        ['-d', 'cuda', '--jobs', str(jobs_n), '--segment', str(seg_len), '-o', stems_out_dir, current_wav],
+                        ['-d', 'cpu', '--jobs', str(jobs_n), '--segment', str(seg_len), '-o', stems_out_dir, current_wav],
+                    ]
+                else:
+                    attempt_flags = [
+                        ['-d', 'cpu', '--jobs', str(jobs_n), '--segment', str(seg_len), '-o', stems_out_dir, current_wav],
+                    ]
+
+                demucs_ok = False
+                demucs_args_used = []
+                last_demucs_err = ''
+                for idx, flags in enumerate(attempt_flags):
+                    cmd = base_cmd + flags
+                    demucs_args_used = list(flags)
+                    res = subprocess.run(
+                        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800, check=False, **_win_popen_kwargs()
+                    )
+                    if res.returncode == 0:
+                        demucs_ok = True
+                        if idx > 0:
+                            warnings.append('NVIDIA CUDA stem execution fell back to multi-threaded CPU mode (verify CUDA PyTorch is installed in local_tools\\venv).')
+                        break
+                    last_demucs_err = (res.stderr or res.stdout or b'').decode('utf-8', errors='replace').strip()
+
+                if not demucs_ok:
+                    raise RuntimeError('Stem separation failed: {}'.format('\n'.join(last_demucs_err.splitlines()[-6:]) or 'unknown error'))
+
+                _update_master_job(job_id, demucsArgsUsed=demucs_args_used, percent=48)
+                stems_map = _find_demucs_stems_in_dir(stems_out_dir)
+                ordered_stems = [
+                    (k, stems_map[k])
+                    for k in MUSIC_STEM_KEYS
+                    if k in stems_map and not stem_mutes.get(k)
+                ]
+                if not ordered_stems:
+                    raise RuntimeError('All stems were muted or Demucs produced no recognized stem WAV files in {}'.format(stems_out_dir))
+
+                sum_args = ['-hide_banner', '-loglevel', 'error', '-y']
+                fc_lines = []
+                mix_pads = []
+                for s_idx, (stem_name, stem_path) in enumerate(ordered_stems):
+                    sum_args.extend(['-i', stem_path])
+                    gain_db = stem_gains.get(stem_name, 0.0)
+                    pad = 's{}'.format(s_idx)
+                    fc_lines.append('[{}:a]volume={}dB[{}]'.format(s_idx, fmt_num_trim(gain_db, 2), pad))
+                    mix_pads.append('[{}]'.format(pad))
+                if len(ordered_stems) == 1:
+                    fc_lines.append('{}aresample=48000[stemsum]'.format(mix_pads[0]))
+                else:
+                    fc_lines.append('{}amix=inputs={}:normalize=0:dropout_transition=0,aresample=48000[stemsum]'.format(
+                        ''.join(mix_pads), len(ordered_stems)
+                    ))
+                _run_ffmpeg_master_cmd(sum_args + [
+                    '-filter_complex', ';'.join(fc_lines),
+                    '-map', '[stemsum]',
+                    '-ac', '2', '-ar', '48000', '-c:a', 'pcm_f32le',
+                    stage2_wav,
+                ])
+                current_wav = stage2_wav
 
         # Optional Matchering pre-stage if requested and registered
         if plan.get('useMatchering') and plan.get('matcheringPath') and plan.get('referencePath'):
@@ -13749,6 +15073,17 @@ RE_PROJECT_MASTER_JOB = re.compile(r'^/api/projects/([^/]+)/master/([^/]+)$')
 RE_PROJECT_MASTER_AUDIO = re.compile(r'^/api/projects/([^/]+)/master/([^/]+)/audio/([^/]+)$')
 RE_PROJECT_MASTER_DOWNLOAD = re.compile(r'^/api/projects/([^/]+)/master/([^/]+)/download$')
 RE_PROJECT_MASTER_APPLY = re.compile(r'^/api/projects/([^/]+)/master/([^/]+)/apply$')
+RE_TOOLS_CINEMATIC_DOWNLOAD = re.compile(r'^/api/tools/cinematic-stems/download$')
+RE_TOOLS_CINEMATIC_DOWNLOAD_CANCEL = re.compile(r'^/api/tools/cinematic-stems/download/([^/]+)/cancel$')
+RE_TOOLS_CINEMATIC_DOWNLOAD_JOB = re.compile(r'^/api/tools/cinematic-stems/download/([^/]+)$')
+RE_PROJECT_STEMS_UPLOAD = re.compile(r'^/api/projects/([^/]+)/stems/upload$')
+RE_PROJECT_STEMS_START = re.compile(r'^/api/projects/([^/]+)/stems/start$')
+RE_PROJECT_STEMS_CANCEL = re.compile(r'^/api/projects/([^/]+)/stems/([^/]+)/cancel$')
+RE_PROJECT_STEMS_AUDIO = re.compile(r'^/api/projects/([^/]+)/stems/([^/]+)/audio/([^/]+)$')
+RE_PROJECT_STEMS_PEAKS = re.compile(r'^/api/projects/([^/]+)/stems/([^/]+)/peaks/([^/]+)$')
+RE_PROJECT_STEMS_DOWNLOAD = re.compile(r'^/api/projects/([^/]+)/stems/([^/]+)/download$')
+RE_PROJECT_STEMS_APPLY = re.compile(r'^/api/projects/([^/]+)/stems/([^/]+)/apply$')
+RE_PROJECT_STEMS_JOB = re.compile(r'^/api/projects/([^/]+)/stems/([^/]+)$')
 RE_PROJECT_MEDIA_DELETE = re.compile(r'^/api/projects/([^/]+)/media/([^/]+)$')
 RE_PROJECT_STREAM = re.compile(r'^/api/projects/([^/]+)/stream/([^/]+)$')
 RE_PROJECT_CACHE = re.compile(r'^/api/projects/([^/]+)/cache/([^/]+)$')
@@ -14023,6 +15358,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 'realesrganFound': bool(realesrgan_path and realesrgan_model_dir),
                 'realesrganModelName': realesrgan_model_name,
                 'upscalers': build_upscalers_snapshot(),
+                'cinematicStems': build_cinematic_stems_snapshot(),
                 'hwSupport': get_hw_support_snapshot(),
                 'hostHardware': detect_host_hardware(),
                 'localToolsDir': get_local_tools_paths()['root'],
@@ -14198,6 +15534,45 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 return self.send_json(404, {'error': '2K scaling job not found'}, head_only=head_only)
             job = {k: v for k, v in raw_j.items() if k != 'inputPath'}
             return self.send_json(200, {'job': job}, head_only=head_only)
+
+        m = RE_TOOLS_CINEMATIC_DOWNLOAD_JOB.match(req_path)
+        if m:
+            return self._handle_cinematic_download_get(urllib.parse.unquote(m.group(1)), head_only=head_only)
+
+        m = RE_PROJECT_STEMS_AUDIO.match(req_path)
+        if m:
+            return self._handle_stems_stream_audio(
+                urllib.parse.unquote(m.group(1)),
+                urllib.parse.unquote(m.group(2)),
+                urllib.parse.unquote(m.group(3)),
+                head_only=head_only,
+            )
+
+        m = RE_PROJECT_STEMS_PEAKS.match(req_path)
+        if m:
+            return self._handle_stems_get_peaks(
+                urllib.parse.unquote(m.group(1)),
+                urllib.parse.unquote(m.group(2)),
+                urllib.parse.unquote(m.group(3)),
+                head_only=head_only,
+            )
+
+        m = RE_PROJECT_STEMS_DOWNLOAD.match(req_path)
+        if m:
+            return self._handle_stems_download(
+                urllib.parse.unquote(m.group(1)),
+                urllib.parse.unquote(m.group(2)),
+                query=query,
+                head_only=head_only,
+            )
+
+        m = RE_PROJECT_STEMS_JOB.match(req_path)
+        if m:
+            return self._handle_stems_get_job(
+                urllib.parse.unquote(m.group(1)),
+                urllib.parse.unquote(m.group(2)),
+                head_only=head_only,
+            )
 
         m = RE_PROJECT_MASTER_AUDIO.match(req_path)
         if m:
@@ -14579,6 +15954,13 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         if req_path == '/api/tools/registry/verify':
             return self._handle_tool_registry_verify()
 
+        if req_path == '/api/tools/cinematic-stems/download':
+            return self._handle_cinematic_download_start()
+
+        m = RE_TOOLS_CINEMATIC_DOWNLOAD_CANCEL.match(req_path)
+        if m:
+            return self._handle_cinematic_download_cancel(urllib.parse.unquote(m.group(1)))
+
         if req_path == '/api/tools/png1080/upload':
             return self._handle_png1080_upload()
 
@@ -14746,6 +16128,28 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
         m = RE_PROJECT_EXPORT.match(req_path)
         if m:
             return self._handle_start_export(urllib.parse.unquote(m.group(1)))
+
+        m = RE_PROJECT_STEMS_UPLOAD.match(req_path)
+        if m:
+            return self._handle_stems_upload(urllib.parse.unquote(m.group(1)))
+
+        m = RE_PROJECT_STEMS_START.match(req_path)
+        if m:
+            return self._handle_stems_start(urllib.parse.unquote(m.group(1)))
+
+        m = RE_PROJECT_STEMS_CANCEL.match(req_path)
+        if m:
+            return self._handle_stems_cancel(
+                urllib.parse.unquote(m.group(1)),
+                urllib.parse.unquote(m.group(2)),
+            )
+
+        m = RE_PROJECT_STEMS_APPLY.match(req_path)
+        if m:
+            return self._handle_stems_apply(
+                urllib.parse.unquote(m.group(1)),
+                urllib.parse.unquote(m.group(2)),
+            )
 
         m = RE_PROJECT_MASTER_UPLOAD.match(req_path)
         if m:
@@ -15159,6 +16563,15 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                     elif slot == 'pytorch_cuda':
                         pt_models = _find_pytorch_models()
                         cand_path = pt_models[0] if pt_models else _find_pytorch_python()
+                    elif slot == 'bandit_v2':
+                        b_ckpts = _list_bandit_v2_checkpoints(paths['banditModelsDir'])
+                        cand_path = b_ckpts[0] if b_ckpts else None
+                    elif slot == 'demucs_dnr':
+                        if _list_demucs_dnr_models(paths['dnrModelsDir']):
+                            _sync_demucs_dnr_repo_yaml(paths['dnrModelsDir'])
+                            cand_path = paths['dnrModelsDir']
+                        else:
+                            cand_path = None
                     elif slot in ('realesrgan', 'realcugan', 'waifu2x'):
                         bin_map = {
                             'realesrgan': 'realesrgan-ncnn-vulkan',
@@ -19867,18 +21280,36 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
             hw = detect_host_hardware()
             reg_tools = build_tool_registry_snapshot(run_live_verify=False).get('tools', {})
             use_stems = bool(body.get('useStems'))
+            stem_mode = 'cinematic3' if str(body.get('stemMode') or '').strip().lower() == 'cinematic3' else 'music4'
+            stem_engine = str(body.get('stemEngine') or 'auto').strip().lower()
+            stem_mutes = normalize_stem_mutes(body.get('stemMutes'), mode=stem_mode)
             demucs_path = None
             if use_stems:
-                d_entry = reg_tools.get('demucs') or {}
-                if not d_entry.get('verified') or not d_entry.get('path') or not os.path.exists(str(d_entry['path'])):
-                    return self.send_json(400, {
-                        'error': 'Stem Separation requires a verified Demucs CLI tool in Tools Setup.'
-                    })
-                if d_entry.get('isAppBundle') or str(d_entry['path']).lower().endswith('.app'):
-                    return self.send_json(400, {
-                        'error': 'Registered stem tool is a GUI .app bundle; register CLI demucs or demucs-mlx for in-app stems.'
-                    })
-                demucs_path = str(d_entry['path'])
+                active_keys = CINEMATIC_STEM_KEYS if stem_mode == 'cinematic3' else MUSIC_STEM_KEYS
+                if all(stem_mutes.get(k) for k in active_keys):
+                    return self.send_json(400, {'error': 'At least one stem must remain unmuted.'})
+                if stem_mode == 'cinematic3':
+                    cs_snap = build_cinematic_stems_snapshot(force=False)
+                    if stem_engine not in CINEMATIC_STEM_SLOTS:
+                        stem_engine = cs_snap.get('defaultEngine') or 'bandit_v2'
+                    eng_info = cs_snap.get(stem_engine) or {}
+                    if not eng_info.get('available'):
+                        return self.send_json(400, {
+                            'error': eng_info.get('detail') or '{} is not installed yet.'.format(stem_engine),
+                            'needsSetup': True,
+                            'engine': stem_engine,
+                        })
+                else:
+                    d_entry = reg_tools.get('demucs') or {}
+                    if not d_entry.get('verified') or not d_entry.get('path') or not os.path.exists(str(d_entry['path'])):
+                        return self.send_json(400, {
+                            'error': 'Stem Separation requires a verified Demucs CLI tool in Tools Setup.'
+                        })
+                    if d_entry.get('isAppBundle') or str(d_entry['path']).lower().endswith('.app'):
+                        return self.send_json(400, {
+                            'error': 'Registered stem tool is a GUI .app bundle; register CLI demucs or demucs-mlx for in-app stems.'
+                        })
+                    demucs_path = str(d_entry['path'])
 
             use_matchering = bool(body.get('useMatchering'))
             matchering_path = None
@@ -19907,7 +21338,7 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 raw_fmt = cand_fmt if cand_fmt in ALLOWED_MASTER_FORMATS else 'm4a'
 
             settings = normalize_master_settings(body.get('settings'), preset_name=body.get('preset'))
-            stem_gains = normalize_stem_gains(body.get('stemGains'))
+            stem_gains = normalize_stem_gains(body.get('stemGains'), mode=stem_mode)
 
             proj_q = urllib.parse.quote(paths_obj['id'], safe='')
             job_q = urllib.parse.quote(job_id, safe='')
@@ -19924,7 +21355,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 'targetFormat': raw_fmt,
                 'settings': settings,
                 'useStems': use_stems,
+                'stemMode': stem_mode,
+                'stemEngine': stem_engine,
                 'stemGains': stem_gains,
+                'stemMutes': stem_mutes,
                 'useMatchering': use_matchering,
                 'demucsArgsUsed': None,
                 'hardware': hw,
@@ -19951,7 +21385,10 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 'targetFormat': raw_fmt,
                 'settings': settings,
                 'useStems': use_stems,
+                'stemMode': stem_mode,
+                'stemEngine': stem_engine,
                 'stemGains': stem_gains,
+                'stemMutes': stem_mutes,
                 'demucsPath': demucs_path,
                 'useMatchering': use_matchering,
                 'matcheringPath': matchering_path,
@@ -20221,6 +21658,540 @@ class GCutRequestHandler(BaseHTTPRequestHandler):
                 'encoderUsed': encoder_used,
                 'project': project,
             })
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)})
+
+    # -----------------------------------------------------------------------
+    # Cinematic Audio Separation (Dialogue / Music / SFX) & Model Downloads
+    # -----------------------------------------------------------------------
+
+    def _handle_cinematic_download_start(self):
+        try:
+            body = self.read_json_body()
+            engine = str((body or {}).get('engine') or '').strip().lower()
+            if engine not in ('demucs_dnr', 'demucs_dnr_ensemble', 'bandit_v2'):
+                return self.send_json(400, {'error': 'Invalid engine. Use demucs_dnr, demucs_dnr_ensemble, or bandit_v2.'})
+            dl_id = 'stmdl_{}'.format(secrets.token_hex(6))
+            cancel_ev = threading.Event()
+            job = {
+                'id': dl_id,
+                'engine': engine,
+                'status': 'running',
+                'percent': 1,
+                'downloadedBytes': 0,
+                'totalBytes': 0,
+                'stageLabel': 'Starting download...',
+                'error': None,
+                'startedAt': iso_now(),
+                'completedAt': None,
+            }
+            with stems_download_jobs_lock:
+                stems_download_jobs[dl_id] = job
+                stems_download_runtime[dl_id] = {'cancelEvent': cancel_ev}
+                job_copy = copy.deepcopy(job)
+            t = threading.Thread(target=_run_cinematic_model_download_worker, args=(dl_id, engine), daemon=True)
+            t.start()
+            return self.send_json(202, {'job': job_copy})
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)})
+
+    def _handle_cinematic_download_get(self, dl_id, head_only=False):
+        with stems_download_jobs_lock:
+            job = copy.deepcopy(stems_download_jobs.get(dl_id))
+        if not job:
+            return self.send_json(404, {'error': 'Download job not found'}, head_only=head_only)
+        return self.send_json(200, {'job': job}, head_only=head_only)
+
+    def _handle_cinematic_download_cancel(self, dl_id):
+        with stems_download_jobs_lock:
+            rt = stems_download_runtime.get(dl_id)
+            job = stems_download_jobs.get(dl_id)
+            if not job:
+                return self.send_json(404, {'error': 'Download job not found'})
+            if rt and rt.get('cancelEvent'):
+                rt['cancelEvent'].set()
+            job_copy = copy.deepcopy(job)
+        return self.send_json(200, {'ok': True, 'job': job_copy})
+
+    def _public_stems_job_view(self, job):
+        out = copy.deepcopy(job)
+        for priv_key in ('origPreviewPath', 'origPeaksPath', 'stemF32Paths', 'stemPreviewPaths', 'stemPeaksPaths'):
+            out.pop(priv_key, None)
+        return out
+
+    def _handle_stems_upload(self, proj_id):
+        paths_obj = get_project_paths(proj_id)
+        if not paths_obj:
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Invalid project id'})
+        try:
+            content_type = self.headers.get('Content-Type', '')
+            content_length = int(self.headers.get('Content-Length', '0') or '0')
+            os.makedirs(STEMS_TMP_UPLOAD_DIR, exist_ok=True)
+
+            def file_factory(original_name):
+                leaf = os.path.basename(original_name or 'audio.wav')
+                safe = sanitize_filename_component(leaf).strip() or 'audio.wav'
+                dest = os.path.join(STEMS_TMP_UPLOAD_DIR, 'gcut_stems_{}_{}'.format(secrets.token_hex(4), safe))
+                return dest, open(dest, 'wb')
+
+            uploaded = parse_multipart_stream(
+                self.rfile, content_type, content_length, file_factory, expected_field=('file', 'files')
+            )
+            if not uploaded:
+                return self.send_json(400, {'error': 'No audio or video file uploaded'})
+            f0 = uploaded[0]
+            orig_name = f0.get('originalname') or os.path.basename(f0['path'])
+            _, ext = os.path.splitext(orig_name)
+            ext_low = ext.lower()
+            allowed = {'.wav', '.mp3', '.m4a', '.mp4', '.mov', '.mkv', '.aac', '.flac', '.ogg'}
+            if ext_low not in allowed:
+                safe_unlink(f0['path'])
+                return self.send_json(400, {'error': 'Unsupported file type: {}'.format(ext_low or 'unknown')})
+            up_id = 'stmsup_{}'.format(secrets.token_hex(6))
+            with stems_uploads_lock:
+                stems_uploads[up_id] = {
+                    'id': up_id,
+                    'projectId': paths_obj['id'],
+                    'path': f0['path'],
+                    'filename': orig_name,
+                    'createdAt': iso_now(),
+                }
+            return self.send_json(200, {
+                'uploadId': up_id,
+                'filename': orig_name,
+                'format': ext_low.lstrip('.') if ext_low in ('.wav', '.m4a', '.mp3') else 'wav',
+            })
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)})
+
+    def _handle_stems_start(self, proj_id):
+        paths_obj = get_project_paths(proj_id)
+        if not paths_obj:
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Invalid project id'})
+        try:
+            body = self.read_json_body()
+            if not isinstance(body, dict):
+                body = {}
+            if not ffmpeg_path:
+                return self.send_json(400, {'error': FFMPEG_MISSING_MSG})
+            project = read_project_json(paths_obj)
+            if not project:
+                return self.send_json(404, {'error': 'Project not found'})
+
+            source_id = str(body.get('sourceId') or '').strip() or None
+            upload_id = str(body.get('uploadId') or '').strip() or None
+            target_clip_id = str(body.get('targetClipId') or '').strip() or None
+            target_track_key = str(body.get('targetTrackKey') or '').strip() or None
+
+            job_id = 'stems_{}'.format(secrets.token_hex(6))
+            job_dir = os.path.join(STEMS_TMP_JOBS_DIR, job_id)
+            os.makedirs(job_dir, exist_ok=True)
+
+            if source_id:
+                src = next((s for s in (project.get('sources') or []) if isinstance(s, dict) and s.get('id') == source_id), None)
+                if not src or not src.get('path') or not os.path.isfile(str(src['path'])):
+                    return self.send_json(404, {'error': 'Selected project source not found on disk'})
+                if src.get('mediaType') != 'audio' and not src.get('hasAudio'):
+                    return self.send_json(400, {'error': 'Selected source has no audio track to separate.'})
+                input_path = str(src['path'])
+                input_name = str(src.get('name') or os.path.basename(input_path))
+                input_media_type = str(src.get('mediaType') or 'audio')
+            elif upload_id:
+                with stems_uploads_lock:
+                    up = stems_uploads.get(upload_id)
+                if not up or up.get('projectId') != paths_obj['id'] or not os.path.isfile(up['path']):
+                    return self.send_json(404, {'error': 'Uploaded file session not found or expired'})
+                input_name = up['filename']
+                _, ext = os.path.splitext(input_name)
+                copied_in = os.path.join(job_dir, 'uploaded_input{}'.format(ext.lower() or '.audio'))
+                shutil.copy2(up['path'], copied_in)
+                input_path = copied_in
+                input_media_type = 'video' if ext.lower() in VIDEO_EXTENSIONS else 'audio'
+            else:
+                return self.send_json(400, {'error': 'Provide either sourceId or uploadId'})
+
+            req_engine = str(body.get('engine') or 'auto').strip().lower()
+            cs_snap = build_cinematic_stems_snapshot(force=False)
+            eff_engine = req_engine if req_engine in CINEMATIC_STEM_SLOTS else (cs_snap.get('defaultEngine') or 'bandit_v2')
+            eng_info = cs_snap.get(eff_engine) or {}
+            if not eng_info.get('available'):
+                return self.send_json(400, {
+                    'error': eng_info.get('detail') or '{} is not installed yet.'.format(eff_engine),
+                    'needsSetup': True,
+                    'engine': eff_engine,
+                })
+
+            hw = detect_host_hardware()
+            job = {
+                'id': job_id,
+                'projectId': paths_obj['id'],
+                'status': 'running',
+                'stage': 'decode',
+                'stageLabel': 'Queued for Dialogue / Music / SFX separation...',
+                'percent': 2,
+                'inputName': input_name,
+                'inputSourceId': source_id,
+                'inputMediaType': input_media_type,
+                'targetClipId': target_clip_id,
+                'targetTrackKey': target_track_key,
+                'engine': eff_engine,
+                'engineUsed': None,
+                'warnings': [],
+                'levels': {},
+                'originalAudioUrl': None,
+                'originalPeaksUrl': None,
+                'stemAudioUrls': {},
+                'stemPeaksUrls': {},
+                'error': None,
+                'startedAt': iso_now(),
+                'completedAt': None,
+            }
+            cancel_ev = threading.Event()
+            with stems_jobs_lock:
+                stems_jobs[job_id] = job
+                stems_job_runtime[job_id] = {'cancelEvent': cancel_ev, 'proc': None}
+                job_copy = self._public_stems_job_view(job)
+
+            plan = {
+                'projectId': paths_obj['id'],
+                'jobDir': job_dir,
+                'inputPath': input_path,
+                'inputName': input_name,
+                'engine': eff_engine,
+                'hardware': hw,
+            }
+            t = threading.Thread(target=_run_stem_separation_worker, args=(job_id, plan), daemon=True)
+            t.start()
+            return self.send_json(202, {'job': job_copy})
+        except Exception as exc:
+            return self.send_json(500, {'error': str(exc)})
+
+    def _handle_stems_get_job(self, proj_id, job_id, head_only=False):
+        with stems_jobs_lock:
+            raw_j = stems_jobs.get(job_id)
+            job = self._public_stems_job_view(raw_j) if raw_j else None
+        if not job or job.get('projectId') != proj_id:
+            return self.send_json(404, {'error': 'Stem separation job not found'}, head_only=head_only)
+        return self.send_json(200, {'job': job}, head_only=head_only)
+
+    def _handle_stems_cancel(self, proj_id, job_id):
+        with stems_jobs_lock:
+            job = stems_jobs.get(job_id)
+            rt = stems_job_runtime.get(job_id)
+            if not job or job.get('projectId') != proj_id:
+                return self.send_json(404, {'error': 'Stem separation job not found'})
+            if rt and rt.get('cancelEvent'):
+                rt['cancelEvent'].set()
+            proc = rt.get('proc') if rt else None
+            job_copy = self._public_stems_job_view(job)
+        if proc is not None:
+            threading.Thread(target=_terminate_popen_gracefully, args=(proc,), daemon=True).start()
+        return self.send_json(200, {'ok': True, 'job': job_copy})
+
+    def _handle_stems_stream_audio(self, proj_id, job_id, stem_name, head_only=False):
+        with stems_jobs_lock:
+            job = copy.deepcopy(stems_jobs.get(job_id))
+        if not job or job.get('projectId') != proj_id:
+            return self.send_text(404, 'Stem separation job not found', head_only=head_only)
+        sk = str(stem_name or '').strip().lower()
+        if sk == 'original':
+            target = job.get('origPreviewPath')
+        elif sk in CINEMATIC_STEM_KEYS:
+            target = (job.get('stemPreviewPaths') or {}).get(sk)
+        else:
+            return self.send_text(400, 'Invalid stem name', head_only=head_only)
+        if not target or not os.path.isfile(str(target)):
+            return self.send_text(404, 'Stem preview audio not ready yet', head_only=head_only)
+        return self._send_range_media_file(str(target), content_type='audio/wav', head_only=head_only)
+
+    def _handle_stems_get_peaks(self, proj_id, job_id, stem_name, head_only=False):
+        with stems_jobs_lock:
+            job = copy.deepcopy(stems_jobs.get(job_id))
+        if not job or job.get('projectId') != proj_id:
+            return self.send_json(404, {'error': 'Stem separation job not found'}, head_only=head_only)
+        sk = str(stem_name or '').strip().lower()
+        if sk == 'original':
+            target = job.get('origPeaksPath')
+        elif sk in CINEMATIC_STEM_KEYS:
+            target = (job.get('stemPeaksPaths') or {}).get(sk)
+        else:
+            return self.send_json(400, {'error': 'Invalid stem name'}, head_only=head_only)
+        if not target or not os.path.isfile(str(target)):
+            return self.send_json(404, {'error': 'Peaks not ready yet'}, head_only=head_only)
+        return self.send_file_response(str(target), content_type='application/json; charset=utf-8', no_store=True, head_only=head_only)
+
+    def _handle_stems_download(self, proj_id, job_id, query=None, head_only=False):
+        with stems_jobs_lock:
+            job = copy.deepcopy(stems_jobs.get(job_id))
+        if not job or job.get('projectId') != proj_id:
+            return self.send_text(404, 'Stem separation job not found', head_only=head_only)
+        if job.get('status') != 'completed':
+            return self.send_text(400, 'Stem separation job is not completed yet', head_only=head_only)
+        q = query or {}
+        mode = (q.get('mode') or ['mix'])[0].strip().lower()
+        fmt = (q.get('format') or ['wav'])[0].strip().lower()
+        if fmt not in ALLOWED_MASTER_FORMATS:
+            fmt = 'wav'
+        f32_map = job.get('stemF32Paths') or {}
+        stem_base = sanitize_filename_component(os.path.splitext(job.get('inputName') or 'audio')[0]).strip() or 'audio'
+        job_dir = os.path.join(STEMS_TMP_JOBS_DIR, job_id)
+        try:
+            if mode == 'stem':
+                sk = (q.get('stem') or ['sfx'])[0].strip().lower()
+                if sk not in CINEMATIC_STEM_KEYS or sk not in f32_map:
+                    return self.send_text(400, 'Invalid stem name', head_only=head_only)
+                out_path = os.path.join(job_dir, 'dl_stem_{}_{}.{}'.format(sk, secrets.token_hex(3), fmt))
+                _encode_mastered_audio_file(str(f32_map[sk]), out_path, fmt)
+                dl_name = '{}_{}.{}'.format(stem_base, sk, fmt)
+            else:
+                mix_spec = normalize_cinematic_mix_spec({
+                    k: {
+                        'gainDb': (q.get(k + 'Gain') or ['0'])[0],
+                        'muted': (q.get(k + 'Muted') or ['0'])[0],
+                    }
+                    for k in CINEMATIC_STEM_KEYS
+                })
+                mix_wav = os.path.join(job_dir, 'dl_mix_{}.wav'.format(secrets.token_hex(3)))
+                _render_stems_mix_wav(f32_map, mix_spec, mix_wav)
+                out_path = os.path.join(job_dir, 'dl_mix_{}.{}'.format(secrets.token_hex(3), fmt))
+                _encode_mastered_audio_file(mix_wav, out_path, fmt)
+                try:
+                    safe_unlink(mix_wav)
+                except Exception:
+                    pass
+                dl_name = '{}_{}.{}'.format(stem_base, _build_smart_mix_suffix(mix_spec), fmt)
+        except ValueError as exc:
+            return self.send_json(400, {'error': str(exc)}, head_only=head_only)
+        except Exception as exc:
+            return self.send_text(500, str(exc), head_only=head_only)
+
+        return self.send_file_response(
+            out_path,
+            content_type=get_mime_type_for_ext('.' + fmt),
+            download_name=dl_name,
+            no_store=True,
+            head_only=head_only,
+        )
+
+    def _handle_stems_apply(self, proj_id, job_id):
+        paths_obj = get_project_paths(proj_id)
+        if not paths_obj:
+            self._drain_request_body()
+            return self.send_json(400, {'error': 'Invalid project id'})
+        try:
+            body = self.read_json_body()
+            if not isinstance(body, dict):
+                body = {}
+        except Exception as exc:
+            return self.send_json(400, {'error': str(exc)})
+
+        with stems_jobs_lock:
+            job = copy.deepcopy(stems_jobs.get(job_id))
+        if not job or job.get('projectId') != paths_obj['id']:
+            return self.send_json(404, {'error': 'Stem separation job not found'})
+        if job.get('status') != 'completed':
+            return self.send_json(400, {'error': 'Stem separation job is not completed yet'})
+
+        action = str(body.get('action') or 'add_mix_source').strip().lower()
+        if action not in ('add_mix_source', 'add_stems_sources', 'replace_timeline_clip', 'stack_timeline_stems'):
+            return self.send_json(400, {'error': 'Invalid action'})
+
+        fmt = str(body.get('format') or 'wav').strip().lower()
+        if fmt not in ALLOWED_MASTER_FORMATS:
+            fmt = 'wav'
+
+        f32_map = job.get('stemF32Paths') or {}
+        base_stem = sanitize_filename_component(os.path.splitext(job.get('inputName') or 'audio')[0]).strip() or 'audio'
+        ensure_project_dirs(paths_obj)
+        created_sources = []
+        created_by_stem = {}
+
+        try:
+            if action in ('add_mix_source', 'replace_timeline_clip'):
+                mix_spec = normalize_cinematic_mix_spec(body.get('mix'))
+                tmp_mix = os.path.join(STEMS_TMP_JOBS_DIR, job_id, 'apply_mix_{}.wav'.format(secrets.token_hex(3)))
+                _render_stems_mix_wav(f32_map, mix_spec, tmp_mix)
+                suffix = _build_smart_mix_suffix(mix_spec)
+                dest_path = get_unique_dest_path(paths_obj['sourcesDir'], '{}_{}.{}'.format(base_stem, suffix, fmt))
+                _encode_mastered_audio_file(tmp_mix, dest_path, fmt)
+                try:
+                    safe_unlink(tmp_mix)
+                except Exception:
+                    pass
+                src_obj = inspect_and_cache_source(
+                    paths_obj, paths_obj['id'], dest_path, os.path.basename(dest_path), 'copied'
+                )
+                created_sources.append(src_obj)
+            else:
+                req_stems = body.get('stems')
+                if not isinstance(req_stems, list) or not req_stems:
+                    req_stems = list(CINEMATIC_STEM_KEYS)
+                chosen = [str(s).strip().lower() for s in req_stems if str(s).strip().lower() in CINEMATIC_STEM_KEYS and str(s).strip().lower() in f32_map]
+                if not chosen:
+                    return self.send_json(400, {'error': 'Select at least one stem to export.'})
+                for sk in chosen:
+                    dest_path = get_unique_dest_path(paths_obj['sourcesDir'], '{}_{}.{}'.format(base_stem, sk, fmt))
+                    _encode_mastered_audio_file(str(f32_map[sk]), dest_path, fmt)
+                    src_obj = inspect_and_cache_source(
+                        paths_obj, paths_obj['id'], dest_path, os.path.basename(dest_path), 'copied'
+                    )
+                    created_sources.append(src_obj)
+                    created_by_stem[sk] = src_obj
+
+            with project_write_lock:
+                project = read_project_json(paths_obj)
+                if not project:
+                    return self.send_json(404, {'error': 'Project not found'})
+                normalize_project_data(project)
+                project.setdefault('sources', []).extend(created_sources)
+                tracks = project.setdefault('tracks', {})
+                target_clip_id = str(body.get('targetClipId') or job.get('targetClipId') or '').strip()
+
+                if action == 'replace_timeline_clip' and created_sources:
+                    audio_source = created_sources[0]
+                    max_aud_frames = max(1, js_round((audio_source.get('durationSec') or 1.0) * FPS))
+                    replaced = False
+                    for tk in AUDIO_TRACK_KEYS:
+                        for c in (tracks.get(tk) or []):
+                            if isinstance(c, dict) and ((target_clip_id and c.get('id') == target_clip_id) or (not target_clip_id and job.get('inputSourceId') and c.get('sourceId') == job['inputSourceId'])):
+                                c['sourceId'] = audio_source['id']
+                                c['inFrame'] = min(max(0, js_round(c.get('inFrame', 0))), max_aud_frames - 1)
+                                c['outFrame'] = min(max(c['inFrame'] + 1, js_round(c.get('outFrame', max_aud_frames))), max_aud_frames)
+                                replaced = True
+                    if not replaced:
+                        v_targets = [
+                            c for c in (tracks.get('track1') or [])
+                            if isinstance(c, dict) and ((target_clip_id and c.get('id') == target_clip_id) or (not target_clip_id and job.get('inputSourceId') and c.get('sourceId') == job['inputSourceId']))
+                        ]
+                        t0 = tracks.setdefault('track0', [])
+                        for vc in v_targets:
+                            existing_a0 = next((c for c in t0 if isinstance(c, dict) and c.get('linkedVideoClipId') == vc.get('id')), None)
+                            if existing_a0:
+                                existing_a0['sourceId'] = audio_source['id']
+                                existing_a0['inFrame'] = min(max(0, js_round(existing_a0.get('inFrame', 0))), max_aud_frames - 1)
+                                existing_a0['outFrame'] = min(max(existing_a0['inFrame'] + 1, js_round(existing_a0.get('outFrame', max_aud_frames))), max_aud_frames)
+                            else:
+                                in_f = min(max(0, js_round(vc.get('inFrame', 0))), max_aud_frames - 1)
+                                out_f = min(max(in_f + 1, js_round(vc.get('outFrame', max_aud_frames))), max_aud_frames)
+                                t0.append({
+                                    'id': generate_id('clip', 6),
+                                    'sourceId': audio_source['id'],
+                                    'inFrame': in_f,
+                                    'outFrame': out_f,
+                                    'timelineStartFrame': max(0, js_round(vc.get('timelineStartFrame', 0))),
+                                    'linkedVideoClipId': vc.get('id'),
+                                    'volume': to_number(vc.get('volume'), 1.0),
+                                    'speed': to_number(vc.get('speed'), 1.0),
+                                    'reversed': bool(vc.get('reversed')),
+                                    'mirrored': bool(vc.get('mirrored')),
+                                    'fadeInSec': 0.0,
+                                    'fadeOutSec': 0.0,
+                                    'muted': False,
+                                })
+                            replaced = True
+                    if not replaced:
+                        placed_track = MANUAL_AUDIO_TRACK_KEYS[0]
+                        for tk in MANUAL_AUDIO_TRACK_KEYS:
+                            lane = tracks.setdefault(tk, [])
+                            overlaps = any(
+                                isinstance(c, dict) and js_round(c.get('timelineStartFrame', 0)) < max_aud_frames
+                                and (js_round(c.get('timelineStartFrame', 0)) + max(1, js_round((c.get('outFrame', 1) - c.get('inFrame', 0)) / max(0.05, to_number(c.get('speed'), 1.0))))) > 0
+                                for c in lane
+                            )
+                            if not overlaps:
+                                placed_track = tk
+                                break
+                        tracks[placed_track].append({
+                            'id': generate_id('clip', 6),
+                            'sourceId': audio_source['id'],
+                            'inFrame': 0,
+                            'outFrame': max_aud_frames,
+                            'timelineStartFrame': 0,
+                            'volume': 1.0,
+                            'speed': 1.0,
+                            'reversed': False,
+                            'mirrored': False,
+                            'fadeInSec': 0.0,
+                            'fadeOutSec': 0.0,
+                            'muted': False,
+                        })
+
+                elif action == 'stack_timeline_stems' and created_by_stem:
+                    mute_orig = bool(body.get('muteOriginal', True))
+                    ref_clip = None
+                    if target_clip_id:
+                        for tk in ('track1',) + AUDIO_TRACK_KEYS:
+                            hit = next((c for c in (tracks.get(tk) or []) if isinstance(c, dict) and c.get('id') == target_clip_id), None)
+                            if hit:
+                                ref_clip = (tk, hit)
+                                break
+                    if not ref_clip and job.get('inputSourceId'):
+                        for tk in AUDIO_TRACK_KEYS + ('track1',):
+                            hit = next((c for c in (tracks.get(tk) or []) if isinstance(c, dict) and c.get('sourceId') == job['inputSourceId']), None)
+                            if hit:
+                                ref_clip = (tk, hit)
+                                break
+
+                    if mute_orig and ref_clip:
+                        r_tk, r_c = ref_clip
+                        if r_tk in AUDIO_TRACK_KEYS:
+                            r_c['muted'] = True
+                        elif r_tk == 'track1':
+                            a0 = next((c for c in (tracks.get('track0') or []) if isinstance(c, dict) and c.get('linkedVideoClipId') == r_c.get('id')), None)
+                            if a0:
+                                a0['muted'] = True
+
+                    lane_map = {'dialogue': 'track2', 'music': 'track3', 'sfx': 'track4'}
+                    for sk in CINEMATIC_STEM_KEYS:
+                        src_obj = created_by_stem.get(sk)
+                        if not src_obj:
+                            continue
+                        max_f = max(1, js_round((src_obj.get('durationSec') or 1.0) * FPS))
+                        if ref_clip:
+                            rc = ref_clip[1]
+                            in_f = min(max(0, js_round(rc.get('inFrame', 0))), max_f - 1)
+                            out_f = min(max(in_f + 1, js_round(rc.get('outFrame', max_f))), max_f)
+                            start_f = max(0, js_round(rc.get('timelineStartFrame', 0)))
+                            spd = to_number(rc.get('speed'), 1.0)
+                            rev = bool(rc.get('reversed'))
+                            vol = to_number(rc.get('volume'), 1.0)
+                        else:
+                            in_f = 0
+                            out_f = max_f
+                            start_f = 0
+                            spd = 1.0
+                            rev = False
+                            vol = 1.0
+                        tracks.setdefault(lane_map[sk], []).append({
+                            'id': generate_id('clip', 6),
+                            'sourceId': src_obj['id'],
+                            'inFrame': in_f,
+                            'outFrame': out_f,
+                            'timelineStartFrame': start_f,
+                            'volume': vol,
+                            'speed': spd,
+                            'reversed': rev,
+                            'mirrored': False,
+                            'fadeInSec': 0.0,
+                            'fadeOutSec': 0.0,
+                            'muted': False,
+                        })
+
+                project['updatedAt'] = iso_now()
+                normalize_project_data(project)
+                verify_project_sources(project, paths_obj)
+                write_project_json_atomic(paths_obj, project)
+
+            return self.send_json(200, {
+                'ok': True,
+                'action': action,
+                'sources': created_sources,
+                'project': project,
+            })
+        except ValueError as exc:
+            return self.send_json(400, {'error': str(exc)})
         except Exception as exc:
             return self.send_json(500, {'error': str(exc)})
 

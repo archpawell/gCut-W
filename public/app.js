@@ -2,7 +2,7 @@
   'use strict';
 
   const FPS = 24;
-  const UI_EXPECTED_VERSION = '1.25.3';
+  const UI_EXPECTED_VERSION = '1.26.0';
   const MAX_IMPORT_BATCH = 10;
   const MAX_PNG_BATCH = 50;
   const SNAP_PX_THRESHOLD = 8;
@@ -198,6 +198,33 @@
       isPlaying: false,
       rafId: null,
       targetClipId: null,
+      stemMode: 'music4',
+      stemEngine: 'auto',
+      stemMutes: { vocals: false, drums: false, bass: false, other: false, dialogue: false, music: false, sfx: false },
+    },
+    stemSeparation: {
+      uploadId: null,
+      uploadFilename: null,
+      engine: 'bandit_v2',
+      targetClipId: null,
+      targetTrackKey: null,
+      job: null,
+      pollTimer: null,
+      dlPollTimer: null,
+      dlJob: null,
+      activeView: 'mix',
+      mix: {
+        dialogue: { gainDb: 0, muted: false, solo: false },
+        music: { gainDb: 0, muted: false, solo: false },
+        sfx: { gainDb: 0, muted: false, solo: false },
+      },
+      peaks: { original: null, dialogue: null, music: null, sfx: null },
+      audioCtx: null,
+      audios: { original: null, dialogue: null, music: null, sfx: null },
+      srcNodes: { original: null, dialogue: null, music: null, sfx: null },
+      gainNodes: { original: null, dialogue: null, music: null, sfx: null },
+      isPlaying: false,
+      rafId: null,
     },
     updateInfo: null,
     updateCheckTimer: null,
@@ -388,6 +415,7 @@
     staleServerBanner: document.getElementById('staleServerBanner'),
     staleServerBannerText: document.getElementById('staleServerBannerText'),
     bannerCheckServerBtn: document.getElementById('bannerCheckServerBtn'),
+    separateAudioBtn: document.getElementById('separateAudioBtn'),
     masterAudioBtn: document.getElementById('masterAudioBtn'),
     toolsSetupBtn: document.getElementById('toolsSetupBtn'),
     toolsSetupStatusDot: document.getElementById('toolsSetupStatusDot'),
@@ -476,6 +504,10 @@
     ctxSourceScaleDivider: document.getElementById('ctxSourceScaleDivider'),
     ctxSourceUpscale2kBtn: document.getElementById('ctxSourceUpscale2kBtn'),
     ctxSourceDownscale2kBtn: document.getElementById('ctxSourceDownscale2kBtn'),
+    ctxSourceAudioDivider: document.getElementById('ctxSourceAudioDivider'),
+    ctxSourceSeparateAudioBtn: document.getElementById('ctxSourceSeparateAudioBtn'),
+    ctxSourceMasterAudioBtn: document.getElementById('ctxSourceMasterAudioBtn'),
+    ctxSeparateAudioStemsBtn: document.getElementById('ctxSeparateAudioStemsBtn'),
     upscale2kModal: document.getElementById('upscale2kModal'),
     upscale2kModalTitle: document.getElementById('upscale2kModalTitle'),
     closeUpscale2kModalBtn: document.getElementById('closeUpscale2kModalBtn'),
@@ -1160,6 +1192,8 @@
     toolsScriptModeSelect: document.getElementById('toolsScriptModeSelect'),
     toolsScriptChkFfmpeg: document.getElementById('toolsScriptChkFfmpeg'),
     toolsScriptChkDemucs: document.getElementById('toolsScriptChkDemucs'),
+    toolsScriptChkBanditV2: document.getElementById('toolsScriptChkBanditV2'),
+    toolsScriptChkDemucsDnr: document.getElementById('toolsScriptChkDemucsDnr'),
     toolsScriptChkMatchering: document.getElementById('toolsScriptChkMatchering'),
     toolsScriptChkRife: document.getElementById('toolsScriptChkRife'),
     toolsScriptChkPlugins: document.getElementById('toolsScriptChkPlugins'),
@@ -1188,16 +1222,35 @@
     masterTruePeakVal: document.getElementById('masterTruePeakVal'),
     masterStemsSection: document.getElementById('masterStemsSection'),
     masterUseStemsCheck: document.getElementById('masterUseStemsCheck'),
+    masterStemModeMusic4Btn: document.getElementById('masterStemModeMusic4Btn'),
+    masterStemModeCinematic3Btn: document.getElementById('masterStemModeCinematic3Btn'),
+    masterStemEngineSelect: document.getElementById('masterStemEngineSelect'),
     masterStemsLockedNote: document.getElementById('masterStemsLockedNote'),
+    masterStemsLockedText: document.getElementById('masterStemsLockedText'),
+    masterStemsMusic4Grid: document.getElementById('masterStemsMusic4Grid'),
+    masterStemsCinematic3Grid: document.getElementById('masterStemsCinematic3Grid'),
     masterOpenToolsLinkBtn: document.getElementById('masterOpenToolsLinkBtn'),
     masterStemVocalsRange: document.getElementById('masterStemVocalsRange'),
     masterStemVocalsVal: document.getElementById('masterStemVocalsVal'),
+    masterStemMuteVocalsBtn: document.getElementById('masterStemMuteVocalsBtn'),
     masterStemDrumsRange: document.getElementById('masterStemDrumsRange'),
     masterStemDrumsVal: document.getElementById('masterStemDrumsVal'),
+    masterStemMuteDrumsBtn: document.getElementById('masterStemMuteDrumsBtn'),
     masterStemBassRange: document.getElementById('masterStemBassRange'),
     masterStemBassVal: document.getElementById('masterStemBassVal'),
+    masterStemMuteBassBtn: document.getElementById('masterStemMuteBassBtn'),
     masterStemOtherRange: document.getElementById('masterStemOtherRange'),
     masterStemOtherVal: document.getElementById('masterStemOtherVal'),
+    masterStemMuteOtherBtn: document.getElementById('masterStemMuteOtherBtn'),
+    masterStemDialogueRange: document.getElementById('masterStemDialogueRange'),
+    masterStemDialogueVal: document.getElementById('masterStemDialogueVal'),
+    masterStemMuteDialogueBtn: document.getElementById('masterStemMuteDialogueBtn'),
+    masterStemMusicRange: document.getElementById('masterStemMusicRange'),
+    masterStemMusicVal: document.getElementById('masterStemMusicVal'),
+    masterStemMuteMusicBtn: document.getElementById('masterStemMuteMusicBtn'),
+    masterStemSfxRange: document.getElementById('masterStemSfxRange'),
+    masterStemSfxVal: document.getElementById('masterStemSfxVal'),
+    masterStemMuteSfxBtn: document.getElementById('masterStemMuteSfxBtn'),
     masterMatcheringSection: document.getElementById('masterMatcheringSection'),
     masterUseMatcheringCheck: document.getElementById('masterUseMatcheringCheck'),
     masterMatcheringRefSelect: document.getElementById('masterMatcheringRefSelect'),
@@ -1250,6 +1303,72 @@
     masterMuxCodecSelect: document.getElementById('masterMuxCodecSelect'),
     masterMuxReencodeCheck: document.getElementById('masterMuxReencodeCheck'),
     masterMuxOptionsWrap: document.getElementById('masterMuxOptionsWrap'),
+
+    separateAudioModal: document.getElementById('separateAudioModal'),
+    closeSeparateAudioModalBtn: document.getElementById('closeSeparateAudioModalBtn'),
+    separateAudioCloseFooterBtn: document.getElementById('separateAudioCloseFooterBtn'),
+    stemsHwBadge: document.getElementById('stemsHwBadge'),
+    stemsSourceSelect: document.getElementById('stemsSourceSelect'),
+    stemsDropZone: document.getElementById('stemsDropZone'),
+    stemsFileInput: document.getElementById('stemsFileInput'),
+    stemsDropFilename: document.getElementById('stemsDropFilename'),
+    stemsEngineBanditBtn: document.getElementById('stemsEngineBanditBtn'),
+    stemsEngineBanditPill: document.getElementById('stemsEngineBanditPill'),
+    stemsEngineDemucsBtn: document.getElementById('stemsEngineDemucsBtn'),
+    stemsEngineDemucsPill: document.getElementById('stemsEngineDemucsPill'),
+    stemsEngineSetupBox: document.getElementById('stemsEngineSetupBox'),
+    stemsEngineSetupText: document.getElementById('stemsEngineSetupText'),
+    stemsQuickDownloadBtn: document.getElementById('stemsQuickDownloadBtn'),
+    stemsQuickDownloadLabel: document.getElementById('stemsQuickDownloadLabel'),
+    stemsOpenToolsBtn: document.getElementById('stemsOpenToolsBtn'),
+    stemsDownloadProgressWrap: document.getElementById('stemsDownloadProgressWrap'),
+    stemsDownloadProgressFill: document.getElementById('stemsDownloadProgressFill'),
+    stemsDownloadProgressText: document.getElementById('stemsDownloadProgressText'),
+    runSeparateAudioBtn: document.getElementById('runSeparateAudioBtn'),
+    cancelSeparateAudioBtn: document.getElementById('cancelSeparateAudioBtn'),
+    stemsProgressFill: document.getElementById('stemsProgressFill'),
+    stemsRunningLoader: document.getElementById('stemsRunningLoader'),
+    stemsStageText: document.getElementById('stemsStageText'),
+    stemsWarningsList: document.getElementById('stemsWarningsList'),
+    stemsAbOrigBtn: document.getElementById('stemsAbOrigBtn'),
+    stemsAbMixBtn: document.getElementById('stemsAbMixBtn'),
+    stemsWaveformCanvas: document.getElementById('stemsWaveformCanvas'),
+    stemsRestartBtn: document.getElementById('stemsRestartBtn'),
+    stemsPlayPauseBtn: document.getElementById('stemsPlayPauseBtn'),
+    stemsPlayPauseIcon: document.getElementById('stemsPlayPauseIcon'),
+    stemsTimeLabel: document.getElementById('stemsTimeLabel'),
+    stemsMixSummaryBadge: document.getElementById('stemsMixSummaryBadge'),
+    stemLevelDialogue: document.getElementById('stemLevelDialogue'),
+    stemLevelMusic: document.getElementById('stemLevelMusic'),
+    stemLevelSfx: document.getElementById('stemLevelSfx'),
+    stemSparkDialogue: document.getElementById('stemSparkDialogue'),
+    stemSparkMusic: document.getElementById('stemSparkMusic'),
+    stemSparkSfx: document.getElementById('stemSparkSfx'),
+    stemSoloDialogueBtn: document.getElementById('stemSoloDialogueBtn'),
+    stemSoloMusicBtn: document.getElementById('stemSoloMusicBtn'),
+    stemSoloSfxBtn: document.getElementById('stemSoloSfxBtn'),
+    stemMuteDialogueBtn: document.getElementById('stemMuteDialogueBtn'),
+    stemMuteMusicBtn: document.getElementById('stemMuteMusicBtn'),
+    stemMuteSfxBtn: document.getElementById('stemMuteSfxBtn'),
+    stemGainDialogueRange: document.getElementById('stemGainDialogueRange'),
+    stemGainMusicRange: document.getElementById('stemGainMusicRange'),
+    stemGainSfxRange: document.getElementById('stemGainSfxRange'),
+    stemGainDialogueVal: document.getElementById('stemGainDialogueVal'),
+    stemGainMusicVal: document.getElementById('stemGainMusicVal'),
+    stemGainSfxVal: document.getElementById('stemGainSfxVal'),
+    stemDownloadDialogueBtn: document.getElementById('stemDownloadDialogueBtn'),
+    stemDownloadMusicBtn: document.getElementById('stemDownloadMusicBtn'),
+    stemDownloadSfxBtn: document.getElementById('stemDownloadSfxBtn'),
+    stemsFormatSelect: document.getElementById('stemsFormatSelect'),
+    stemsDownloadMixBtn: document.getElementById('stemsDownloadMixBtn'),
+    stemsAddMixSourceBtn: document.getElementById('stemsAddMixSourceBtn'),
+    stemsApplyMixTimelineBtn: document.getElementById('stemsApplyMixTimelineBtn'),
+    stemsExportChkDialogue: document.getElementById('stemsExportChkDialogue'),
+    stemsExportChkMusic: document.getElementById('stemsExportChkMusic'),
+    stemsExportChkSfx: document.getElementById('stemsExportChkSfx'),
+    stemsMuteOriginalCheck: document.getElementById('stemsMuteOriginalCheck'),
+    stemsAddStemsSourcesBtn: document.getElementById('stemsAddStemsSourcesBtn'),
+    stemsStackTimelineBtn: document.getElementById('stemsStackTimelineBtn'),
   };
 
   // -------------------------------------------------------------------------
@@ -6841,12 +6960,12 @@
         const hasMultipleVersions = Array.isArray(src.availableVersions) && src.availableVersions.length >= 2;
         card.title =
           src.mediaType === 'video'
-            ? (inUse || hasMultipleVersions ? 'Click to preview • Right-click for Versions / Timeline / 2K options' : 'Click to preview • Right-click for Versions / 2K options')
+            ? (inUse || hasMultipleVersions ? 'Click to preview • Right-click for Versions / Timeline / 2K / Audio options' : 'Click to preview • Right-click for Versions / 2K / Audio options')
             : src.mediaType === 'image'
               ? (inUse ? 'Click to preview PNG • Drag to Video Track • Right-click for Timeline' : 'Click to preview PNG • Drag to Video Track (default 24f)')
-              : 'Click to preview audio • Drag to add to timeline';
+              : 'Click to preview audio • Right-click for Separate Stems / Master Audio • Drag to add to timeline';
         card.addEventListener('click', () => startSourcePreview(src.id));
-        if (src.mediaType === 'video' || (src.mediaType === 'image' && inUse)) {
+        if (src.mediaType === 'video' || src.mediaType === 'audio' || (src.mediaType === 'image' && inUse)) {
           card.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -16514,7 +16633,7 @@
   }
 
   function openSourceContextMenu(e, src) {
-    if (!el.sourceContextMenu || !src || !isVisualSource(src)) return;
+    if (!el.sourceContextMenu || !src || (!isVisualSource(src) && src.mediaType !== 'audio')) return;
     closeVidMenuPopover();
     closeA0MenuPopover();
     closeFxMenuPopover();
@@ -16524,18 +16643,20 @@
     closeFxClipContextMenu();
     closeTextClipContextMenu();
     state.sourceContextSourceId = src.id;
+    const isAudio = src.mediaType === 'audio';
+    const hasAud = isAudio || Boolean(src.hasAudio);
     const inUse = isSourceUsedOnTimeline(src.id);
     const isImg = isImageSource(src);
     const w = Math.round(Number(src.width) || 0);
     const h = Math.round(Number(src.height) || 0);
     const alreadyScaled2k = Boolean(src.scaled2k && typeof src.scaled2k === 'object');
-    const canUp = !isImg && !alreadyScaled2k && w > 0 && h > 0 && w < 2560 && h < 1440;
-    const canDown = !isImg && !alreadyScaled2k && (w > 2560 || h > 1440);
-    const isBusy = !isImg && Boolean(state.activeScale2kJobs.get(src.id) && ['queued', 'running'].includes(state.activeScale2kJobs.get(src.id).status));
+    const canUp = !isAudio && !isImg && !alreadyScaled2k && w > 0 && h > 0 && w < 2560 && h < 1440;
+    const canDown = !isAudio && !isImg && !alreadyScaled2k && (w > 2560 || h > 1440);
+    const isBusy = !isAudio && !isImg && Boolean(state.activeScale2kJobs.get(src.id) && ['queued', 'running'].includes(state.activeScale2kJobs.get(src.id).status));
     if (el.sourceCtxHeader) {
-      el.sourceCtxHeader.textContent = `${src.name} (${w}×${h})`;
+      el.sourceCtxHeader.textContent = isAudio ? src.name : `${src.name} (${w}×${h})`;
     }
-    if (isImg || isShortProject()) {
+    if (isAudio || isImg || isShortProject()) {
       if (el.sourceCtxVersionsSection) el.sourceCtxVersionsSection.classList.add('hidden');
       if (el.sourceCtxVersionsDivider) el.sourceCtxVersionsDivider.classList.add('hidden');
       if (el.sourceCtxVersionsList) el.sourceCtxVersionsList.innerHTML = '';
@@ -16549,9 +16670,9 @@
       );
     }
     if (el.ctxSourceJumpTimelineBtn) {
-      el.ctxSourceJumpTimelineBtn.classList.toggle('hidden', !inUse);
+      el.ctxSourceJumpTimelineBtn.classList.toggle('hidden', isAudio || !inUse);
     }
-    const hideScale2k = isShortProject();
+    const hideScale2k = isAudio || isShortProject();
     if (el.ctxSourceUpscale2kBtn) {
       el.ctxSourceUpscale2kBtn.classList.toggle('hidden', hideScale2k || !canUp);
       el.ctxSourceUpscale2kBtn.disabled = hideScale2k || isBusy;
@@ -16562,6 +16683,16 @@
     }
     if (el.ctxSourceScaleDivider) {
       el.ctxSourceScaleDivider.classList.toggle('hidden', hideScale2k || !inUse || (!canUp && !canDown));
+    }
+    const showTopAboveAudio = (!isAudio && inUse) || (!hideScale2k && (canUp || canDown));
+    if (el.ctxSourceAudioDivider) {
+      el.ctxSourceAudioDivider.classList.toggle('hidden', !hasAud || !showTopAboveAudio);
+    }
+    if (el.ctxSourceSeparateAudioBtn) {
+      el.ctxSourceSeparateAudioBtn.classList.toggle('hidden', !hasAud);
+    }
+    if (el.ctxSourceMasterAudioBtn) {
+      el.ctxSourceMasterAudioBtn.classList.toggle('hidden', !hasAud);
     }
     el.sourceContextMenu.classList.remove('hidden');
     const menuW = el.sourceContextMenu.offsetWidth || 250;
@@ -20822,6 +20953,14 @@
     if (safeToolId === 'pytorch_cuda' && /\.(pth|pt|safetensors|ckpt)$/i.test(low)) {
       return `${header}\nNew-Item -ItemType Directory -Force -Path ${ptModelsDirQ} | Out-Null\nCopy-Item -LiteralPath ${srcExpr} -Destination (Join-Path ${ptModelsDirQ} ${psSingleQuote(leaf)}) -Force`;
     }
+    if (safeToolId === 'bandit_v2' && /\.(ckpt|pt|pth)$/i.test(low)) {
+      const bDirQ = psSingleQuote(`${baseDir}\\models\\bandit_v2`);
+      return `${header}\nNew-Item -ItemType Directory -Force -Path ${bDirQ} | Out-Null\nCopy-Item -LiteralPath ${srcExpr} -Destination (Join-Path ${bDirQ} ${psSingleQuote(leaf)}) -Force`;
+    }
+    if (safeToolId === 'demucs_dnr' && /\.(th|yaml)$/i.test(low)) {
+      const dDirQ = psSingleQuote(`${baseDir}\\models\\dnr`);
+      return `${header}\nNew-Item -ItemType Directory -Force -Path ${dDirQ} | Out-Null\nCopy-Item -LiteralPath ${srcExpr} -Destination (Join-Path ${dDirQ} ${psSingleQuote(leaf)}) -Force`;
+    }
     if (low.endsWith('.zip')) {
       return `${header}\nNew-Item -ItemType Directory -Force -Path ${destSubDirQ}, ${vst3DirQ}, ${shadersDirQ}, ${ptModelsDirQ} | Out-Null\n$tmp = Join-Path $env:TEMP ("gcut_w_ext_" + [guid]::NewGuid().ToString('N'))\nExpand-Archive -LiteralPath ${srcExpr} -DestinationPath $tmp -Force\nGet-ChildItem -Path $tmp -Recurse -Include *.exe,*.cmd,*.bat | Copy-Item -Destination ${destSubDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Filter *.glsl | Copy-Item -Destination ${shadersDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Include *.pth,*.safetensors,*.ckpt | Copy-Item -Destination ${ptModelsDirQ} -Force\nGet-ChildItem -Path $tmp -Recurse -Filter *.vst3 | Copy-Item -Destination ${vst3DirQ} -Recurse -Force${rifeExtraCopy}${ncnnExtraCopy}\nRemove-Item -Recurse -Force $tmp`;
     }
@@ -20842,6 +20981,8 @@
     const mode = String(opts.mode || 'static').trim().toLowerCase() === 'winget' ? 'winget' : 'static';
     const wantFfmpeg = Boolean(opts.ffmpeg);
     const wantDemucs = Boolean(opts.demucs);
+    const wantBanditV2 = Boolean(opts.banditV2);
+    const wantDemucsDnr = Boolean(opts.demucsDnr);
     const wantMatchering = Boolean(opts.matchering);
     const wantRife = Boolean(opts.rife);
     const wantPlugins = Boolean(opts.plugins);
@@ -20856,7 +20997,7 @@
       ? String(hostHw.nvidiaGpuName).replace(/[\r\n]+/g, ' ').trim() || 'Auto-detect'
       : 'Auto-detect';
 
-    if (!wantFfmpeg && !wantDemucs && !wantMatchering && !wantRife && !wantPlugins && !wantPytorchCuda && !wantRealesrgan && !wantRealcugan && !wantWaifu2x && !wantMpv) {
+    if (!wantFfmpeg && !wantDemucs && !wantBanditV2 && !wantDemucsDnr && !wantMatchering && !wantRife && !wantPlugins && !wantPytorchCuda && !wantRealesrgan && !wantRealcugan && !wantWaifu2x && !wantMpv) {
       return [
         '#Requires -Version 5.1',
         '# Select at least one tool checkbox above to generate a Windows x64 PowerShell setup script.',
@@ -20933,7 +21074,7 @@
       lines.push('  }', '}', '');
     }
 
-    if (wantDemucs || wantMatchering || wantPytorchCuda) {
+    if (wantDemucs || wantBanditV2 || wantDemucsDnr || wantMatchering || wantPytorchCuda) {
       lines.push(
         '# --- 2. Isolated Python 3.11 Virtual Environment (Windows x64) ---',
         'if (-not (Test-Path $VenvPy)) {',
@@ -20988,7 +21129,7 @@
       );
     }
 
-    if (wantDemucs) {
+    if (wantDemucs || wantDemucsDnr) {
       lines.push(
         '# --- 3. Demucs Stem Separator (NVIDIA CUDA 12.1 if GPU present, else CPU) ---',
         'Ensure-PyTorchCudaStack -AllowCpuFallback',
@@ -20997,6 +21138,40 @@
         '$DemucsCmd = "@echo off`r`n`"$VenvDir\\Scripts\\demucs.exe`" %*`r`n"',
         'Set-Content -Path (Join-Path $BinDir "demucs.cmd") -Value $DemucsCmd -Encoding ASCII -NoNewline',
         '& $VenvPy -c "import torch, demucs; print(\'Demucs ready | CUDA:\', torch.cuda.is_available(), \'| torch:\', torch.__version__)"',
+        ''
+      );
+    }
+
+    if (wantBanditV2) {
+      lines.push(
+        '# --- 3B. BandIt v2 (DnR v3 — Dialogue / Music / SFX, 48 kHz) ---',
+        'Ensure-PyTorchCudaStack -AllowCpuFallback',
+        'Update-TorchPinFile',
+        '& $VenvPy -m pip install --prefer-binary -c $TorchPinFile --extra-index-url https://download.pytorch.org/whl/cu121 "numpy==1.26.4" "soundfile>=0.12.1" "https://github.com/openmirlab/bandit-infer/archive/refs/heads/main.zip"',
+        '$BanditDir = Join-Path $LocalToolsDir "models\\bandit_v2"',
+        'New-Item -ItemType Directory -Force -Path $BanditDir | Out-Null',
+        '$BanditCkpt = Join-Path $BanditDir "checkpoint-multi.ckpt"',
+        'if (-not (Test-Path $BanditCkpt)) {',
+        '  Write-Host "Downloading BandIt v2 checkpoint-multi.ckpt (~220 MB from Zenodo)..." -ForegroundColor Cyan',
+        '  Invoke-WebRequest -UseBasicParsing -Uri "https://zenodo.org/api/records/12701995/files/checkpoint-multi.ckpt/content" -OutFile $BanditCkpt',
+        '}',
+        '& $VenvPy -c "import bandit_infer, soundfile; print(\'BandIt v2 ready\')"',
+        ''
+      );
+    }
+
+    if (wantDemucsDnr) {
+      lines.push(
+        '# --- 3C. Demucs4HT DnR (CDX23 — Dialogue / Music / SFX) ---',
+        '$DnrDir = Join-Path $LocalToolsDir "models\\dnr"',
+        'New-Item -ItemType Directory -Force -Path $DnrDir | Out-Null',
+        '$CdxA = Join-Path $DnrDir "cdx23_a-a778de4a.th"',
+        'if (-not (Test-Path $CdxA)) {',
+        '  Write-Host "Downloading CDX23 DnR checkpoint (~160 MB)..." -ForegroundColor Cyan',
+        '  Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/ZFTurbo/MVSEP-CDX23-Cinematic-Sound-Demixing/releases/download/v.1.0.0/97d170e1-a778de4a.th" -OutFile $CdxA',
+        '}',
+        'Set-Content -Path (Join-Path $DnrDir "cdx23_dnr.yaml") -Value "models:`n  - `"cdx23_a`"`n" -Encoding ASCII',
+        'Write-Host "Demucs4HT DnR ready in $DnrDir" -ForegroundColor Green',
         ''
       );
     }
@@ -21369,6 +21544,26 @@
         hint: 'Optional (Master Audio built-in DSP works without VST3): drop a .zip/.7z or single-file .vst3, or click Browse Disk to select a .vst3 folder bundle or C:\\Program Files\\Common Files\\VST3.',
       },
       {
+        id: 'bandit_v2',
+        title: 'BandIt v2 (DnR v3 — Dialogue / Music / SFX)',
+        required: false,
+        section: 'cinematic_stems',
+        downloadEngine: 'bandit_v2',
+        downloadLabel: 'Download Checkpoint (~220 MB)',
+        accept: '.ckpt,.pt,.pth,.zip',
+        hint: 'Recommended for cleanly separating SFX (e.g. fire crackle, foley) from Music & Dialogue at 48 kHz. Run the BandIt v2 checkbox below for bandit-infer + checkpoint.',
+      },
+      {
+        id: 'demucs_dnr',
+        title: 'Demucs4HT DnR (CDX23 — Dialogue / Music / SFX)',
+        required: false,
+        section: 'cinematic_stems',
+        downloadEngine: 'demucs_dnr',
+        downloadLabel: 'Download CDX23 Model (~160 MB)',
+        accept: '.th,.yaml,.zip',
+        hint: 'Zero extra Python packages — uses your existing Demucs CLI with ZFTurbo CDX23 DnR checkpoint(s). Click Download Model or drop .th files here.',
+      },
+      {
         id: 'nvidia_cuda',
         title: 'NVIDIA CUDA GPU (scale_cuda + CAS)',
         required: false,
@@ -21526,9 +21721,17 @@
     const tools = reg.tools || {};
     const slotsMeta = getToolSlotsMeta(hw);
     el.toolsSlotsList.innerHTML = '';
+    let addedCinematicDivider = false;
     let addedUpscalerDivider = false;
 
     for (const meta of slotsMeta) {
+      if (meta.section === 'cinematic_stems' && !addedCinematicDivider) {
+        addedCinematicDivider = true;
+        const div = document.createElement('div');
+        div.className = 'tools-section-divider';
+        div.innerHTML = '<span class="material-symbols-rounded">layers</span><span>Cinematic Audio Separation (Dialogue / Music / SFX)</span>';
+        el.toolsSlotsList.appendChild(div);
+      }
       if (meta.section === 'upscalers' && !addedUpscalerDivider) {
         addedUpscalerDivider = true;
         const div = document.createElement('div');
@@ -21557,9 +21760,17 @@
         ? 'Drop .zip/.7z archive or single-file .vst3 — for .vst3 folders click Browse Disk'
         : meta.id === 'pytorch_cuda'
           ? 'Drop .pth / .pt / .safetensors / .ckpt model or .zip archive — or click to pick'
-          : meta.id === 'mpv_shaders'
-            ? 'Drop .glsl shader, mpv.exe, or .zip archive — or click to pick'
-            : 'Drop archive (.zip/.7z), .exe/.cmd, or .vst3 here — or click to pick';
+          : meta.id === 'bandit_v2'
+            ? 'Drop checkpoint-multi.ckpt (.ckpt/.pt/.pth) or click Download Model below'
+            : meta.id === 'demucs_dnr'
+              ? 'Drop CDX23 DnR .th checkpoint(s) / .zip or click Download Model below'
+              : meta.id === 'mpv_shaders'
+                ? 'Drop .glsl shader, mpv.exe, or .zip archive — or click to pick'
+                : 'Drop archive (.zip/.7z), .exe/.cmd, or .vst3 here — or click to pick';
+
+      const dlBtnHtml = meta.downloadEngine
+        ? `<button type="button" class="btn btn-primary btn-xs tool-dl-model-btn" data-dl-engine="${escapeHtml(meta.downloadEngine)}"><span class="material-symbols-rounded">download</span><span>${escapeHtml(meta.downloadLabel || 'Download Model')}</span></button>`
+        : '';
 
       card.innerHTML = `
         <div class="tool-slot-head">
@@ -21578,7 +21789,9 @@
           <span>${escapeHtml(dropHint)}</span>
           <input type="file" hidden />
         </div>`}
+        ${meta.downloadEngine ? `<div class="tool-download-progress hidden" data-dl-progress="${escapeHtml(meta.downloadEngine)}"><div class="master-progress-track"><div class="master-progress-fill" style="width:0%"></div></div><div class="master-mini-note"></div></div>` : ''}
         <div class="tool-slot-actions">
+          ${dlBtnHtml}
           ${meta.builtIn ? '' : '<button type="button" class="btn btn-outlined btn-xs tool-browse-btn">Browse Disk</button>'}
           <button type="button" class="btn btn-tonal btn-xs tool-verify-btn">Re-verify</button>
           ${!meta.builtIn && entry.path && entry.source !== 'system' ? '<button type="button" class="btn btn-outlined btn-xs tool-remove-btn">Unregister</button>' : ''}
@@ -21626,6 +21839,8 @@
         });
       }
 
+      const dlBtn = card.querySelector('.tool-dl-model-btn');
+      if (dlBtn) dlBtn.onclick = () => startCinematicModelDownload(meta.downloadEngine);
       const browseBtn = card.querySelector('.tool-browse-btn');
       if (browseBtn) browseBtn.onclick = () => openFsBrowser('tool_register', null, meta.id);
       card.querySelector('.tool-verify-btn').onclick = () => verifyToolsOnBackend(meta.id);
@@ -21637,6 +21852,9 @@
 
     if (el.masterAudioModal && !el.masterAudioModal.classList.contains('hidden')) {
       syncMasterToolAvailabilityUI();
+    }
+    if (el.separateAudioModal && !el.separateAudioModal.classList.contains('hidden')) {
+      syncSeparateAudioEnginesUI();
     }
     renderToolsAutoScript();
   }
@@ -21658,6 +21876,8 @@
         mode: el.toolsScriptModeSelect?.value || 'static',
         ffmpeg: Boolean(el.toolsScriptChkFfmpeg?.checked),
         demucs: Boolean(el.toolsScriptChkDemucs?.checked),
+        banditV2: Boolean(el.toolsScriptChkBanditV2?.checked),
+        demucsDnr: Boolean(el.toolsScriptChkDemucsDnr?.checked),
         matchering: Boolean(el.toolsScriptChkMatchering?.checked),
         rife: Boolean(el.toolsScriptChkRife?.checked),
         plugins: Boolean(el.toolsScriptChkPlugins?.checked),
@@ -21717,6 +21937,30 @@
     if (el.masterStemDrumsVal && el.masterStemDrumsRange) el.masterStemDrumsVal.textContent = fmtSigned(el.masterStemDrumsRange.value, 'dB');
     if (el.masterStemBassVal && el.masterStemBassRange) el.masterStemBassVal.textContent = fmtSigned(el.masterStemBassRange.value, 'dB');
     if (el.masterStemOtherVal && el.masterStemOtherRange) el.masterStemOtherVal.textContent = fmtSigned(el.masterStemOtherRange.value, 'dB');
+    if (el.masterStemDialogueVal && el.masterStemDialogueRange) el.masterStemDialogueVal.textContent = fmtSigned(el.masterStemDialogueRange.value, 'dB');
+    if (el.masterStemMusicVal && el.masterStemMusicRange) el.masterStemMusicVal.textContent = fmtSigned(el.masterStemMusicRange.value, 'dB');
+    if (el.masterStemSfxVal && el.masterStemSfxRange) el.masterStemSfxVal.textContent = fmtSigned(el.masterStemSfxRange.value, 'dB');
+    syncMasterStemMuteUI();
+  }
+
+  function syncMasterStemMuteUI() {
+    const mutes = state.mastering.stemMutes || {};
+    const map = [
+      ['vocals', el.masterStemMuteVocalsBtn, el.masterStemVocalsRange],
+      ['drums', el.masterStemMuteDrumsBtn, el.masterStemDrumsRange],
+      ['bass', el.masterStemMuteBassBtn, el.masterStemBassRange],
+      ['other', el.masterStemMuteOtherBtn, el.masterStemOtherRange],
+      ['dialogue', el.masterStemMuteDialogueBtn, el.masterStemDialogueRange],
+      ['music', el.masterStemMuteMusicBtn, el.masterStemMusicRange],
+      ['sfx', el.masterStemMuteSfxBtn, el.masterStemSfxRange],
+    ];
+    for (const [k, btn, range] of map) {
+      const muted = Boolean(mutes[k]);
+      if (btn) btn.classList.toggle('is-muted', muted);
+      if (range) range.disabled = muted;
+      const row = btn?.closest('.master-stem-row-with-mute');
+      if (row) row.classList.toggle('is-muted', muted);
+    }
   }
 
   function applyMasterPresetToControls(presetName) {
@@ -21761,16 +22005,45 @@
     const tools = state.toolRegistry?.tools || state.systemStatus?.toolRegistrySummary || {};
     const demucsEntry = tools.demucs || {};
     const demucsCliReady = Boolean(demucsEntry.verified && !demucsEntry.isAppBundle);
+    const cs = state.systemStatus?.cinematicStems || {};
+    const banditReady = Boolean(cs.bandit_v2?.available || tools.bandit_v2?.verified);
+    const dnrReady = Boolean(cs.demucs_dnr?.available || tools.demucs_dnr?.verified);
+    const mode = state.mastering.stemMode === 'cinematic3' ? 'cinematic3' : 'music4';
+    const selEng = el.masterStemEngineSelect?.value || state.mastering.stemEngine || 'auto';
+    const cinReady = selEng === 'bandit_v2' ? banditReady : selEng === 'demucs_dnr' ? dnrReady : (banditReady || dnrReady);
+    const activeReady = mode === 'cinematic3' ? cinReady : demucsCliReady;
+
+    if (el.masterStemModeMusic4Btn) {
+      el.masterStemModeMusic4Btn.classList.toggle('active', mode === 'music4');
+      el.masterStemModeMusic4Btn.setAttribute('aria-selected', mode === 'music4' ? 'true' : 'false');
+    }
+    if (el.masterStemModeCinematic3Btn) {
+      el.masterStemModeCinematic3Btn.classList.toggle('active', mode === 'cinematic3');
+      el.masterStemModeCinematic3Btn.setAttribute('aria-selected', mode === 'cinematic3' ? 'true' : 'false');
+    }
+    if (el.masterStemEngineSelect) {
+      el.masterStemEngineSelect.classList.toggle('hidden', mode !== 'cinematic3');
+    }
+    if (el.masterStemsMusic4Grid) el.masterStemsMusic4Grid.classList.toggle('hidden', mode !== 'music4');
+    if (el.masterStemsCinematic3Grid) el.masterStemsCinematic3Grid.classList.toggle('hidden', mode !== 'cinematic3');
+
     const matchEntry = tools.matchering || {};
     const matchReady = Boolean(matchEntry.verified && !matchEntry.isAppBundle);
 
-    const stemsGrid = el.masterStemsSection?.querySelector('.master-stems-grid');
     if (el.masterUseStemsCheck) {
-      el.masterUseStemsCheck.disabled = !demucsCliReady;
-      if (!demucsCliReady) el.masterUseStemsCheck.checked = false;
+      el.masterUseStemsCheck.disabled = !activeReady;
+      if (!activeReady) el.masterUseStemsCheck.checked = false;
     }
-    if (el.masterStemsLockedNote) el.masterStemsLockedNote.classList.toggle('hidden', demucsCliReady);
-    if (stemsGrid) stemsGrid.classList.toggle('disabled', !demucsCliReady || !el.masterUseStemsCheck?.checked);
+    if (el.masterStemsLockedNote) el.masterStemsLockedNote.classList.toggle('hidden', activeReady);
+    if (el.masterStemsLockedText && !activeReady) {
+      el.masterStemsLockedText.textContent = mode === 'cinematic3'
+        ? 'Cinematic DnR engine is not installed yet (BandIt v2 or Demucs4HT DnR).'
+        : 'Demucs CLI is not registered yet.';
+    }
+    const disabledGrid = !activeReady || !el.masterUseStemsCheck?.checked;
+    if (el.masterStemsMusic4Grid) el.masterStemsMusic4Grid.classList.toggle('disabled', disabledGrid);
+    if (el.masterStemsCinematic3Grid) el.masterStemsCinematic3Grid.classList.toggle('disabled', disabledGrid);
+    syncMasterStemMuteUI();
 
     if (el.masterUseMatcheringCheck) {
       el.masterUseMatcheringCheck.disabled = !matchReady;
@@ -22105,18 +22378,42 @@
     if (el.masterApplyMuxBtn) el.masterApplyMuxBtn.disabled = true;
     if (el.masterPlayPauseBtn) el.masterPlayPauseBtn.disabled = true;
 
+    const stemMode = state.mastering.stemMode === 'cinematic3' ? 'cinematic3' : 'music4';
+    const stemGains = stemMode === 'cinematic3'
+      ? {
+          dialogue: Number(el.masterStemDialogueRange?.value || 0),
+          music: Number(el.masterStemMusicRange?.value || 0),
+          sfx: Number(el.masterStemSfxRange?.value || 0),
+        }
+      : {
+          vocals: Number(el.masterStemVocalsRange?.value || 0),
+          drums: Number(el.masterStemDrumsRange?.value || 0),
+          bass: Number(el.masterStemBassRange?.value || 0),
+          other: Number(el.masterStemOtherRange?.value || 0),
+        };
+    const stemMutes = stemMode === 'cinematic3'
+      ? {
+          dialogue: Boolean(state.mastering.stemMutes?.dialogue),
+          music: Boolean(state.mastering.stemMutes?.music),
+          sfx: Boolean(state.mastering.stemMutes?.sfx),
+        }
+      : {
+          vocals: Boolean(state.mastering.stemMutes?.vocals),
+          drums: Boolean(state.mastering.stemMutes?.drums),
+          bass: Boolean(state.mastering.stemMutes?.bass),
+          other: Boolean(state.mastering.stemMutes?.other),
+        };
+
     const payload = {
       sourceId: sourceId || undefined,
       uploadId: (!sourceId && uploadId) ? uploadId : undefined,
       preset: el.masterPresetSelect?.value || 'streaming',
       settings: collectMasterSettingsFromUI(),
       useStems: Boolean(el.masterUseStemsCheck?.checked),
-      stemGains: {
-        vocals: Number(el.masterStemVocalsRange?.value || 0),
-        drums: Number(el.masterStemDrumsRange?.value || 0),
-        bass: Number(el.masterStemBassRange?.value || 0),
-        other: Number(el.masterStemOtherRange?.value || 0),
-      },
+      stemMode,
+      stemEngine: el.masterStemEngineSelect?.value || 'auto',
+      stemGains,
+      stemMutes,
       useMatchering: Boolean(el.masterUseMatcheringCheck?.checked),
       referenceSourceId: el.masterMatcheringRefSelect?.value || undefined,
       targetFormat: el.masterFormatSelect?.value || 'm4a',
@@ -22205,6 +22502,650 @@
     }
     if (el.masterAudioModal) el.masterAudioModal.classList.add('hidden');
     if (el.masterRunningLoader) el.masterRunningLoader.classList.add('hidden');
+  }
+
+  // -------------------------------------------------------------------------
+  // Dedicated Separate Audio Studio (Dialogue / Music / SFX — Cinematic DnR)
+  // -------------------------------------------------------------------------
+  const STEM_KEYS = ['dialogue', 'music', 'sfx'];
+  const STEM_COLORS = { dialogue: '#8ab4f8', music: '#f472d0', sfx: '#81c995' };
+
+  function getEffectiveStemMix() {
+    const mix = state.stemSeparation.mix;
+    const anySolo = STEM_KEYS.some((k) => Boolean(mix[k]?.solo));
+    const out = {};
+    for (const k of STEM_KEYS) {
+      const st = mix[k] || { gainDb: 0, muted: false, solo: false };
+      const muted = anySolo ? !st.solo : Boolean(st.muted);
+      out[k] = { gainDb: Number(st.gainDb) || 0, muted };
+    }
+    return out;
+  }
+
+  function computeSmartMixLabel(effMix) {
+    const active = STEM_KEYS.filter((k) => !effMix[k].muted);
+    if (active.length === 0) return 'All Muted';
+    if (active.length === 3) return 'All Stems';
+    if (active.length === 1 && active[0] === 'sfx') return 'SFX Only';
+    if (active.length === 1 && active[0] === 'dialogue') return 'Dialogue Only';
+    if (active.length === 1 && active[0] === 'music') return 'Music Only';
+    if (active.length === 2 && !active.includes('music')) return 'No Music';
+    return active.map((k) => (k === 'sfx' ? 'SFX' : k[0].toUpperCase() + k.slice(1))).join(' + ');
+  }
+
+  function syncStemsMixerUI() {
+    const s = state.stemSeparation;
+    const eff = getEffectiveStemMix();
+    const label = computeSmartMixLabel(eff);
+    if (el.stemsMixSummaryBadge) el.stemsMixSummaryBadge.textContent = label;
+    const fmtDb = (v) => `${Number(v) > 0 ? '+' : ''}${Number(v).toFixed(1)} dB`;
+
+    const refs = {
+      dialogue: { solo: el.stemSoloDialogueBtn, mute: el.stemMuteDialogueBtn, range: el.stemGainDialogueRange, val: el.stemGainDialogueVal },
+      music: { solo: el.stemSoloMusicBtn, mute: el.stemMuteMusicBtn, range: el.stemGainMusicRange, val: el.stemGainMusicVal },
+      sfx: { solo: el.stemSoloSfxBtn, mute: el.stemMuteSfxBtn, range: el.stemGainSfxRange, val: el.stemGainSfxVal },
+    };
+    for (const k of STEM_KEYS) {
+      const st = s.mix[k];
+      const r = refs[k];
+      if (r.solo) r.solo.classList.toggle('active', Boolean(st.solo));
+      if (r.mute) r.mute.classList.toggle('active', Boolean(st.muted));
+      if (r.val) r.val.textContent = fmtDb(st.gainDb);
+      if (r.range && document.activeElement !== r.range) r.range.value = String(st.gainDb);
+      const strip = el.separateAudioModal?.querySelector(`.stem-strip[data-stem="${k}"]`);
+      if (strip) {
+        strip.classList.toggle('is-muted', Boolean(eff[k].muted));
+        strip.classList.toggle('is-solo', Boolean(st.solo));
+      }
+    }
+    const presetKey =
+      eff.sfx.muted === false && eff.dialogue.muted && eff.music.muted ? 'sfx_only'
+        : eff.music.muted && !eff.dialogue.muted && !eff.sfx.muted ? 'no_music'
+          : !eff.dialogue.muted && eff.music.muted && eff.sfx.muted ? 'dialogue_only'
+            : !eff.music.muted && eff.dialogue.muted && eff.sfx.muted ? 'music_only'
+              : (!eff.dialogue.muted && !eff.music.muted && !eff.sfx.muted) ? 'all' : '';
+    el.separateAudioModal?.querySelectorAll('.stems-preset-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.preset === presetKey);
+    });
+    applyStemsPreviewGains();
+  }
+
+  function applyStemsPreset(preset) {
+    const m = state.stemSeparation.mix;
+    if (preset === 'sfx_only') {
+      m.dialogue.muted = true; m.dialogue.solo = false;
+      m.music.muted = true; m.music.solo = false;
+      m.sfx.muted = false; m.sfx.solo = false;
+    } else if (preset === 'no_music') {
+      m.dialogue.muted = false; m.dialogue.solo = false;
+      m.music.muted = true; m.music.solo = false;
+      m.sfx.muted = false; m.sfx.solo = false;
+    } else if (preset === 'dialogue_only') {
+      m.dialogue.muted = false; m.dialogue.solo = false;
+      m.music.muted = true; m.music.solo = false;
+      m.sfx.muted = true; m.sfx.solo = false;
+    } else if (preset === 'music_only') {
+      m.dialogue.muted = true; m.dialogue.solo = false;
+      m.music.muted = false; m.music.solo = false;
+      m.sfx.muted = true; m.sfx.solo = false;
+    } else {
+      for (const k of STEM_KEYS) { m[k].muted = false; m[k].solo = false; m[k].gainDb = 0; }
+    }
+    syncStemsMixerUI();
+    drawStemsCompositeWaveform();
+  }
+
+  function syncSeparateAudioEnginesUI() {
+    const cs = state.systemStatus?.cinematicStems || {};
+    const tools = state.toolRegistry?.tools || {};
+    const bInfo = cs.bandit_v2 || {};
+    const dInfo = cs.demucs_dnr || {};
+    const bReady = Boolean(bInfo.available || (tools.bandit_v2?.verified && !tools.bandit_v2?.warning));
+    const dReady = Boolean(dInfo.available || (tools.demucs_dnr?.verified && !tools.demucs_dnr?.warning));
+
+    if (el.stemsEngineBanditPill) {
+      el.stemsEngineBanditPill.className = `stems-ready-pill ${bReady ? 'ready' : 'missing'}`;
+      el.stemsEngineBanditPill.textContent = bReady ? 'Ready' : (bInfo.packageReady ? 'Need Model' : 'Setup Needed');
+    }
+    if (el.stemsEngineDemucsPill) {
+      el.stemsEngineDemucsPill.className = `stems-ready-pill ${dReady ? 'ready' : 'missing'}`;
+      el.stemsEngineDemucsPill.textContent = dReady ? 'Ready' : (dInfo.demucsReady ? 'Need Model' : 'Setup Needed');
+    }
+    const eng = state.stemSeparation.engine === 'demucs_dnr' ? 'demucs_dnr' : 'bandit_v2';
+    if (el.stemsEngineBanditBtn) el.stemsEngineBanditBtn.classList.toggle('active', eng === 'bandit_v2');
+    if (el.stemsEngineDemucsBtn) el.stemsEngineDemucsBtn.classList.toggle('active', eng === 'demucs_dnr');
+
+    const selReady = eng === 'demucs_dnr' ? dReady : bReady;
+    const selInfo = eng === 'demucs_dnr' ? dInfo : bInfo;
+    if (el.stemsEngineSetupBox) el.stemsEngineSetupBox.classList.toggle('hidden', selReady);
+    if (el.stemsEngineSetupText && !selReady) {
+      el.stemsEngineSetupText.textContent = selInfo.detail || 'Download the model checkpoint or run the Tools Setup installer.';
+    }
+    if (el.stemsQuickDownloadLabel) {
+      el.stemsQuickDownloadLabel.textContent = eng === 'demucs_dnr' ? 'Download CDX23 Model (~160 MB)' : 'Download BandIt v2 Model (~220 MB)';
+    }
+    const canQuickDl = eng === 'demucs_dnr' ? !dInfo.modelCount : !bInfo.checkpointReady;
+    if (el.stemsQuickDownloadBtn) el.stemsQuickDownloadBtn.classList.toggle('hidden', !canQuickDl);
+
+    const hw = state.toolRegistry?.hostHardware || state.systemStatus?.hostHardware;
+    if (el.stemsHwBadge && hw) {
+      el.stemsHwBadge.textContent = hw.hasNvidiaGpu
+        ? `${hw.nvidiaGpuName || 'NVIDIA GPU'} • CUDA`
+        : 'Windows x64 • CPU Mode';
+    }
+  }
+
+  function populateStemsSourceDropdown(preferredSourceId = null) {
+    if (!el.stemsSourceSelect) return;
+    const sources = (state.project && Array.isArray(state.project.sources)) ? state.project.sources : [];
+    const audioCapable = sources.filter((s) => s && !s.missing && (s.mediaType === 'audio' || s.hasAudio));
+    const prev = preferredSourceId || el.stemsSourceSelect.value;
+    el.stemsSourceSelect.innerHTML = '';
+    if (audioCapable.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '-- No project audio sources yet (drop a file below) --';
+      el.stemsSourceSelect.appendChild(opt);
+    } else {
+      for (const src of audioCapable) {
+        const opt = document.createElement('option');
+        opt.value = src.id;
+        opt.textContent = `${src.name} (${src.mediaType === 'video' ? 'Video Audio' : 'Audio'})`;
+        el.stemsSourceSelect.appendChild(opt);
+      }
+      if (prev && audioCapable.some((s) => s.id === prev)) {
+        el.stemsSourceSelect.value = prev;
+      }
+    }
+  }
+
+  function stopStemsPreviewPlayback(destroyElements = false) {
+    const s = state.stemSeparation;
+    s.isPlaying = false;
+    if (s.rafId) {
+      cancelAnimationFrame(s.rafId);
+      s.rafId = null;
+    }
+    if (el.stemsPlayPauseIcon) el.stemsPlayPauseIcon.textContent = 'play_arrow';
+    for (const k of ['original', ...STEM_KEYS]) {
+      const a = s.audios[k];
+      if (a) {
+        try { a.pause(); } catch {}
+        if (destroyElements) {
+          try { s.srcNodes[k]?.disconnect(); } catch {}
+          try { s.gainNodes[k]?.disconnect(); } catch {}
+          a.src = '';
+          s.audios[k] = null;
+          s.srcNodes[k] = null;
+          s.gainNodes[k] = null;
+        }
+      }
+    }
+  }
+
+  function applyStemsPreviewGains() {
+    const s = state.stemSeparation;
+    if (!s.audioCtx) return;
+    const now = s.audioCtx.currentTime;
+    const showOrig = s.activeView === 'original';
+    if (s.gainNodes.original) {
+      s.gainNodes.original.gain.setTargetAtTime(showOrig ? 1.0 : 0.0, now, 0.015);
+    }
+    const eff = getEffectiveStemMix();
+    for (const k of STEM_KEYS) {
+      const gn = s.gainNodes[k];
+      if (!gn) continue;
+      const target = (!showOrig && !eff[k].muted) ? Math.pow(10, eff[k].gainDb / 20) : 0.0;
+      gn.gain.setTargetAtTime(target, now, 0.015);
+    }
+    if (el.stemsAbOrigBtn) el.stemsAbOrigBtn.classList.toggle('active', showOrig);
+    if (el.stemsAbMixBtn) el.stemsAbMixBtn.classList.toggle('active', !showOrig);
+  }
+
+  function drawStemMiniSparkline(canvas, peaks, color) {
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    if (!Array.isArray(peaks) || !peaks.length) return;
+    const midY = h / 2;
+    ctx.fillStyle = color;
+    const step = w / peaks.length;
+    const bw = Math.max(1, step * 0.72);
+    for (let i = 0; i < peaks.length; i += 1) {
+      const val = Math.max(0.03, Math.min(1, Number(peaks[i]) || 0));
+      const bh = Math.max(2, val * h * 0.85);
+      ctx.fillRect(i * step, midY - bh / 2, bw, bh);
+    }
+  }
+
+  function drawStemsCompositeWaveform() {
+    const canvas = el.stemsWaveformCanvas;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const s = state.stemSeparation;
+    const midY = h / 2;
+    const eff = getEffectiveStemMix();
+
+    const drawSeries = (peaks, color, alpha) => {
+      if (!Array.isArray(peaks) || !peaks.length) return;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      const step = w / peaks.length;
+      const bw = Math.max(1, step * 0.7);
+      for (let i = 0; i < peaks.length; i += 1) {
+        const val = Math.max(0.02, Math.min(1, Number(peaks[i]) || 0));
+        const bh = Math.max(2, val * h * 0.84);
+        ctx.fillRect(i * step, midY - bh / 2, bw, bh);
+      }
+      ctx.restore();
+    };
+
+    if (s.activeView === 'original' && s.peaks.original) {
+      drawSeries(s.peaks.original, '#8ab4f8', 0.9);
+    } else if (s.peaks.dialogue || s.peaks.music || s.peaks.sfx) {
+      for (const k of STEM_KEYS) {
+        if (s.peaks[k]) drawSeries(s.peaks[k], STEM_COLORS[k], eff[k].muted ? 0.14 : 0.68);
+      }
+    } else if (s.peaks.original) {
+      drawSeries(s.peaks.original, '#8ab4f8', 0.45);
+    } else {
+      ctx.fillStyle = 'rgba(148,163,184,0.65)';
+      ctx.font = '12px sans-serif';
+      ctx.fillText('Separate an audio or video clip to audition Dialogue, Music & SFX stems live.', 16, midY + 4);
+    }
+
+    const refEl = s.audios.original || s.audios.sfx;
+    const dur = (refEl && Number.isFinite(refEl.duration) && refEl.duration > 0) ? refEl.duration : 0;
+    const cur = (refEl && Number.isFinite(refEl.currentTime)) ? refEl.currentTime : 0;
+    if (dur > 0) {
+      const px = Math.max(0, Math.min(w - 2, (cur / dur) * w));
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(px, 0, 2, h);
+    }
+    if (el.stemsTimeLabel) {
+      el.stemsTimeLabel.textContent = `${formatDurationShort(cur)} / ${formatDurationShort(dur)}`;
+    }
+  }
+
+  function setupStemsPreviewAudio(job) {
+    stopStemsPreviewPlayback(true);
+    const s = state.stemSeparation;
+    if (!job || !job.originalAudioUrl || !job.stemAudioUrls) return;
+    if (!s.audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      s.audioCtx = new Ctx();
+    }
+    const urlMap = {
+      original: job.originalAudioUrl,
+      dialogue: job.stemAudioUrls.dialogue,
+      music: job.stemAudioUrls.music,
+      sfx: job.stemAudioUrls.sfx,
+    };
+    for (const k of ['original', ...STEM_KEYS]) {
+      const u = urlMap[k];
+      if (!u) continue;
+      const a = new Audio(u);
+      a.preload = 'auto';
+      const srcNode = s.audioCtx.createMediaElementSource(a);
+      const gainNode = s.audioCtx.createGain();
+      srcNode.connect(gainNode).connect(s.audioCtx.destination);
+      s.audios[k] = a;
+      s.srcNodes[k] = srcNode;
+      s.gainNodes[k] = gainNode;
+    }
+    if (s.audios.original) {
+      s.audios.original.addEventListener('loadedmetadata', () => drawStemsCompositeWaveform());
+      s.audios.original.addEventListener('ended', () => {
+        stopStemsPreviewPlayback(false);
+        drawStemsCompositeWaveform();
+      });
+    }
+    applyStemsPreviewGains();
+    setStemsControlsEnabled(true);
+  }
+
+  function setStemsControlsEnabled(enabled) {
+    const ids = [
+      el.stemsPlayPauseBtn, el.stemsRestartBtn, el.stemsAbOrigBtn, el.stemsAbMixBtn,
+      el.stemSoloDialogueBtn, el.stemSoloMusicBtn, el.stemSoloSfxBtn,
+      el.stemMuteDialogueBtn, el.stemMuteMusicBtn, el.stemMuteSfxBtn,
+      el.stemGainDialogueRange, el.stemGainMusicRange, el.stemGainSfxRange,
+      el.stemDownloadDialogueBtn, el.stemDownloadMusicBtn, el.stemDownloadSfxBtn,
+      el.stemsDownloadMixBtn, el.stemsAddMixSourceBtn, el.stemsApplyMixTimelineBtn,
+      el.stemsAddStemsSourcesBtn, el.stemsStackTimelineBtn,
+    ];
+    for (const btn of ids) if (btn) btn.disabled = !enabled;
+    el.separateAudioModal?.querySelectorAll('.stems-preset-btn').forEach((b) => { b.disabled = !enabled; });
+  }
+
+  async function renderStemsJobState(job) {
+    const s = state.stemSeparation;
+    s.job = job;
+    const isBusy = job && (job.status === 'queued' || job.status === 'running');
+    if (el.stemsRunningLoader) el.stemsRunningLoader.classList.toggle('hidden', !isBusy);
+    if (el.cancelSeparateAudioBtn) el.cancelSeparateAudioBtn.classList.toggle('hidden', !isBusy);
+    if (el.runSeparateAudioBtn) el.runSeparateAudioBtn.disabled = Boolean(isBusy);
+    if (el.stemsProgressFill) el.stemsProgressFill.style.width = `${Math.max(0, Math.min(100, Number(job.percent) || 0))}%`;
+    if (el.stemsStageText) {
+      el.stemsStageText.textContent = job.status === 'failed'
+        ? `Failed: ${job.error || 'Unknown error'}`
+        : `${job.stageLabel || job.stage || 'Processing'} (${job.percent || 0}%)`;
+    }
+    if (el.stemsWarningsList) {
+      const warns = Array.isArray(job.warnings) ? job.warnings.filter(Boolean) : [];
+      el.stemsWarningsList.classList.toggle('hidden', warns.length === 0);
+      el.stemsWarningsList.innerHTML = warns.map((w) => `<div>• ${escapeHtml(w)}</div>`).join('');
+    }
+    const fmtLvl = (obj) => (obj && Number.isFinite(Number(obj.rmsDb)) ? `${Number(obj.rmsDb).toFixed(1)} dB RMS` : '-- dB');
+    if (el.stemLevelDialogue) el.stemLevelDialogue.textContent = fmtLvl(job.levels?.dialogue);
+    if (el.stemLevelMusic) el.stemLevelMusic.textContent = fmtLvl(job.levels?.music);
+    if (el.stemLevelSfx) el.stemLevelSfx.textContent = fmtLvl(job.levels?.sfx);
+
+    if (job.originalPeaksUrl && !s.peaks.original) {
+      try {
+        const pd = await apiJson(job.originalPeaksUrl);
+        s.peaks.original = pd.peaks || [];
+        drawStemsCompositeWaveform();
+      } catch {}
+    }
+
+    if (job.status === 'completed') {
+      const sparkMap = { dialogue: el.stemSparkDialogue, music: el.stemSparkMusic, sfx: el.stemSparkSfx };
+      for (const k of STEM_KEYS) {
+        if (job.stemPeaksUrls?.[k] && !s.peaks[k]) {
+          try {
+            const pd = await apiJson(job.stemPeaksUrls[k]);
+            s.peaks[k] = pd.peaks || [];
+            drawStemMiniSparkline(sparkMap[k], s.peaks[k], STEM_COLORS[k]);
+          } catch {}
+        }
+      }
+      if (!s.audios.original) {
+        setupStemsPreviewAudio(job);
+      }
+      syncStemsMixerUI();
+      drawStemsCompositeWaveform();
+    }
+  }
+
+  function pollStemSeparationJob(projId, jobId) {
+    const s = state.stemSeparation;
+    if (s.pollTimer) clearInterval(s.pollTimer);
+    s.pollTimer = setInterval(async () => {
+      try {
+        const data = await apiJson(`/api/projects/${encodeURIComponent(projId)}/stems/${encodeURIComponent(jobId)}`);
+        const job = data.job;
+        await renderStemsJobState(job);
+        if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
+          clearInterval(s.pollTimer);
+          s.pollTimer = null;
+          if (job.status === 'completed') showToast('Audio separated into Dialogue, Music & SFX!', 'success');
+          else if (job.status === 'failed') showToast(job.error || 'Stem separation failed', 'error');
+          else showToast('Stem separation cancelled.', 'info');
+        }
+      } catch (err) {
+        clearInterval(s.pollTimer);
+        s.pollTimer = null;
+        if (el.runSeparateAudioBtn) el.runSeparateAudioBtn.disabled = false;
+        showToast(err.message, 'error');
+      }
+    }, 500);
+  }
+
+  async function uploadStemsAudioFile(file) {
+    if (!state.project || !file) return;
+    const formData = new FormData();
+    formData.append('files', file);
+    if (el.stemsDropFilename) el.stemsDropFilename.textContent = `Uploading ${file.name}...`;
+    try {
+      const data = await apiJson(`/api/projects/${encodeURIComponent(state.project.id)}/stems/upload`, {
+        method: 'POST',
+        body: formData,
+      });
+      state.stemSeparation.uploadId = data.uploadId;
+      state.stemSeparation.uploadFilename = data.filename;
+      if (el.stemsDropFilename) el.stemsDropFilename.textContent = `Uploaded: ${data.filename}`;
+      if (el.stemsSourceSelect) el.stemsSourceSelect.value = '';
+      showToast(`Loaded "${data.filename}" for stem separation.`, 'success');
+    } catch (err) {
+      if (el.stemsDropFilename) el.stemsDropFilename.textContent = 'Drop .wav, .m4a, .mp3, or video here';
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function runStemSeparationJob() {
+    if (!state.project) return;
+    const s = state.stemSeparation;
+    const sourceId = el.stemsSourceSelect?.value || '';
+    const uploadId = s.uploadId || '';
+    if (!sourceId && !uploadId) {
+      showToast('Select a project source or drop an audio/video file first.', 'warn');
+      return;
+    }
+    stopStemsPreviewPlayback(true);
+    setStemsControlsEnabled(false);
+    s.peaks = { original: null, dialogue: null, music: null, sfx: null };
+    if (el.runSeparateAudioBtn) el.runSeparateAudioBtn.disabled = true;
+    try {
+      const data = await apiJson(`/api/projects/${encodeURIComponent(state.project.id)}/stems/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceId: sourceId || undefined,
+          uploadId: (!sourceId && uploadId) ? uploadId : undefined,
+          engine: s.engine || 'bandit_v2',
+          targetClipId: s.targetClipId || undefined,
+          targetTrackKey: s.targetTrackKey || undefined,
+        }),
+      });
+      await renderStemsJobState(data.job);
+      pollStemSeparationJob(state.project.id, data.job.id);
+    } catch (err) {
+      if (el.runSeparateAudioBtn) el.runSeparateAudioBtn.disabled = false;
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function cancelStemSeparationJob() {
+    const s = state.stemSeparation;
+    if (!state.project || !s.job) return;
+    try {
+      await apiJson(`/api/projects/${encodeURIComponent(state.project.id)}/stems/${encodeURIComponent(s.job.id)}/cancel`, {
+        method: 'POST',
+      });
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function startCinematicModelDownload(engine) {
+    try {
+      const data = await apiJson('/api/tools/cinematic-stems/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ engine }),
+      });
+      const dlId = data.job?.id;
+      if (!dlId) return;
+      showToast(`Downloading ${engine === 'demucs_dnr' ? 'Demucs4HT DnR' : 'BandIt v2'} checkpoint...`, 'info');
+      const s = state.stemSeparation;
+      if (s.dlPollTimer) clearInterval(s.dlPollTimer);
+      const updateBars = (job) => {
+        if (el.stemsDownloadProgressWrap) el.stemsDownloadProgressWrap.classList.remove('hidden');
+        if (el.stemsDownloadProgressFill) el.stemsDownloadProgressFill.style.width = `${job.percent || 0}%`;
+        if (el.stemsDownloadProgressText) el.stemsDownloadProgressText.textContent = job.stageLabel || 'Downloading...';
+        const cardProg = el.toolsSlotsList?.querySelector(`.tool-download-progress[data-dl-progress="${engine}"]`);
+        if (cardProg) {
+          cardProg.classList.remove('hidden');
+          const fill = cardProg.querySelector('.master-progress-fill');
+          const txt = cardProg.querySelector('.master-mini-note');
+          if (fill) fill.style.width = `${job.percent || 0}%`;
+          if (txt) txt.textContent = job.stageLabel || 'Downloading...';
+        }
+      };
+      updateBars(data.job);
+      s.dlPollTimer = setInterval(async () => {
+        try {
+          const pd = await apiJson(`/api/tools/cinematic-stems/download/${encodeURIComponent(dlId)}`);
+          const job = pd.job;
+          updateBars(job);
+          if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
+            clearInterval(s.dlPollTimer);
+            s.dlPollTimer = null;
+            if (job.status === 'completed') {
+              if (job.registry) state.toolRegistry = job.registry;
+              if (job.cinematicStems && state.systemStatus) state.systemStatus.cinematicStems = job.cinematicStems;
+              await refreshSystemStatusSnapshot();
+              if (el.toolsSetupModal && !el.toolsSetupModal.classList.contains('hidden')) renderToolsSetupModal();
+              if (el.separateAudioModal && !el.separateAudioModal.classList.contains('hidden')) syncSeparateAudioEnginesUI();
+              if (el.masterAudioModal && !el.masterAudioModal.classList.contains('hidden')) syncMasterToolAvailabilityUI();
+              showToast(`${engine === 'demucs_dnr' ? 'Demucs4HT DnR' : 'BandIt v2'} model downloaded!`, 'success');
+            } else if (job.status === 'failed') {
+              showToast(job.error || 'Model download failed', 'error');
+            }
+          }
+        } catch (err) {
+          clearInterval(s.dlPollTimer);
+          s.dlPollTimer = null;
+          showToast(err.message, 'error');
+        }
+      }, 600);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  function downloadSeparatedStem(stemName) {
+    const s = state.stemSeparation;
+    if (!state.project || !s.job || s.job.status !== 'completed') return;
+    const fmt = el.stemsFormatSelect?.value || 'wav';
+    const url = `/api/projects/${encodeURIComponent(state.project.id)}/stems/${encodeURIComponent(s.job.id)}/download?mode=stem&stem=${encodeURIComponent(stemName)}&format=${encodeURIComponent(fmt)}`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function downloadSeparatedMix() {
+    const s = state.stemSeparation;
+    if (!state.project || !s.job || s.job.status !== 'completed') return;
+    const eff = getEffectiveStemMix();
+    if (STEM_KEYS.every((k) => eff[k].muted)) {
+      showToast('At least one stem must remain unmuted.', 'warn');
+      return;
+    }
+    const fmt = el.stemsFormatSelect?.value || 'wav';
+    const params = new URLSearchParams({
+      mode: 'mix',
+      format: fmt,
+      dialogueGain: String(eff.dialogue.gainDb),
+      dialogueMuted: eff.dialogue.muted ? '1' : '0',
+      musicGain: String(eff.music.gainDb),
+      musicMuted: eff.music.muted ? '1' : '0',
+      sfxGain: String(eff.sfx.gainDb),
+      sfxMuted: eff.sfx.muted ? '1' : '0',
+    });
+    const url = `/api/projects/${encodeURIComponent(state.project.id)}/stems/${encodeURIComponent(s.job.id)}/download?${params.toString()}`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  async function applySeparatedAudioToProject(action) {
+    const s = state.stemSeparation;
+    if (!state.project || !s.job || s.job.status !== 'completed') return;
+    const fmt = el.stemsFormatSelect?.value || 'wav';
+    const eff = getEffectiveStemMix();
+    const checkedStems = [];
+    if (el.stemsExportChkDialogue?.checked) checkedStems.push('dialogue');
+    if (el.stemsExportChkMusic?.checked) checkedStems.push('music');
+    if (el.stemsExportChkSfx?.checked) checkedStems.push('sfx');
+
+    if ((action === 'add_mix_source' || action === 'replace_timeline_clip') && STEM_KEYS.every((k) => eff[k].muted)) {
+      showToast('At least one stem must remain unmuted.', 'warn');
+      return;
+    }
+    if ((action === 'add_stems_sources' || action === 'stack_timeline_stems') && checkedStems.length === 0) {
+      showToast('Check at least one stem (Dialogue, Music, or SFX).', 'warn');
+      return;
+    }
+
+    try {
+      if (action === 'replace_timeline_clip' || action === 'stack_timeline_stems') pushUndoState();
+      const data = await apiJson(
+        `/api/projects/${encodeURIComponent(state.project.id)}/stems/${encodeURIComponent(s.job.id)}/apply`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action,
+            format: fmt,
+            mix: eff,
+            stems: checkedStems,
+            targetClipId: s.targetClipId || undefined,
+            muteOriginal: Boolean(el.stemsMuteOriginalCheck?.checked),
+          }),
+        }
+      );
+      state.project = data.project;
+      await preloadMissingPeaks();
+      renderSourcesList();
+      renderTimelineAndInspector();
+      syncAudioPool();
+      syncPreviewAtCurrentFrame();
+      populateStemsSourceDropdown();
+      const msgs = {
+        add_mix_source: 'Mixed audio added to Sources!',
+        add_stems_sources: `Added ${(data.sources || []).length} stem(s) to Sources!`,
+        replace_timeline_clip: 'Mixed audio applied to timeline!',
+        stack_timeline_stems: 'Separated stems stacked on timeline (A1–A3)!',
+      };
+      showToast(msgs[action] || 'Stems applied!', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function openSeparateAudioModal(opts = {}) {
+    if (!state.project) {
+      showToast('Open or create a project before separating audio.', 'warn');
+      return;
+    }
+    if (!el.separateAudioModal) return;
+    const s = state.stemSeparation;
+    s.targetClipId = opts.targetClipId || null;
+    s.targetTrackKey = opts.targetTrackKey || null;
+    await refreshSystemStatusSnapshot();
+    if (!state.toolRegistry) {
+      try { state.toolRegistry = await apiJson('/api/tools/registry'); } catch {}
+    }
+    const cs = state.systemStatus?.cinematicStems || {};
+    if (!s.job && cs.defaultEngine) s.engine = cs.defaultEngine;
+    populateStemsSourceDropdown(opts.sourceId || null);
+    syncSeparateAudioEnginesUI();
+    syncStemsMixerUI();
+    drawStemsCompositeWaveform();
+    el.separateAudioModal.classList.remove('hidden');
+  }
+
+  function closeSeparateAudioModal() {
+    stopStemsPreviewPlayback(true);
+    const s = state.stemSeparation;
+    if (s.pollTimer) { clearInterval(s.pollTimer); s.pollTimer = null; }
+    if (s.dlPollTimer) { clearInterval(s.dlPollTimer); s.dlPollTimer = null; }
+    if (el.separateAudioModal) el.separateAudioModal.classList.add('hidden');
+    if (el.stemsRunningLoader) el.stemsRunningLoader.classList.add('hidden');
   }
 
   function applyUpdateAvailabilityUI(info) {
@@ -27234,6 +28175,8 @@
     [
       el.toolsScriptChkFfmpeg,
       el.toolsScriptChkDemucs,
+      el.toolsScriptChkBanditV2,
+      el.toolsScriptChkDemucsDnr,
       el.toolsScriptChkMatchering,
       el.toolsScriptChkRife,
       el.toolsScriptChkPlugins,
@@ -27250,6 +28193,31 @@
         const sid = state.sourceContextSourceId;
         closeSourceContextMenu();
         jumpTimelineToSource(sid);
+      };
+    }
+    if (el.ctxSourceSeparateAudioBtn) {
+      el.ctxSourceSeparateAudioBtn.onclick = () => {
+        const sid = state.sourceContextSourceId;
+        closeSourceContextMenu();
+        if (sid) openSeparateAudioModal({ sourceId: sid });
+      };
+    }
+    if (el.ctxSourceMasterAudioBtn) {
+      el.ctxSourceMasterAudioBtn.onclick = () => {
+        const sid = state.sourceContextSourceId;
+        closeSourceContextMenu();
+        if (sid) openMasterAudioModal({ sourceId: sid });
+      };
+    }
+    if (el.ctxSeparateAudioStemsBtn) {
+      el.ctxSeparateAudioStemsBtn.onclick = () => {
+        const cid = state.audioContextClipId;
+        const tk = state.audioContextTrackKey;
+        const clip = tk === 'track0'
+          ? (state.project?.tracks?.track0 || []).find((c) => c && c.id === cid)
+          : findManualAudioClipById(cid)?.clip;
+        closeAudioClipContextMenu();
+        if (clip) openSeparateAudioModal({ sourceId: clip.sourceId, targetClipId: clip.id, targetTrackKey: tk });
       };
     }
     if (el.ctxSourceUpscale2kBtn) {
@@ -27342,6 +28310,168 @@
       el.reverifyAfterAutoScriptBtn.onclick = () => verifyToolsOnBackend('');
     }
 
+    // Dedicated Separate Audio Studio Modal (Dialogue / Music / SFX)
+    if (el.separateAudioBtn) el.separateAudioBtn.onclick = () => openSeparateAudioModal();
+    if (el.closeSeparateAudioModalBtn) el.closeSeparateAudioModalBtn.onclick = closeSeparateAudioModal;
+    if (el.separateAudioCloseFooterBtn) el.separateAudioCloseFooterBtn.onclick = closeSeparateAudioModal;
+    if (el.separateAudioModal) {
+      el.separateAudioModal.addEventListener('mousedown', (e) => {
+        if (e.target === el.separateAudioModal) closeSeparateAudioModal();
+      });
+    }
+    if (el.stemsEngineBanditBtn) {
+      el.stemsEngineBanditBtn.onclick = () => {
+        state.stemSeparation.engine = 'bandit_v2';
+        syncSeparateAudioEnginesUI();
+      };
+    }
+    if (el.stemsEngineDemucsBtn) {
+      el.stemsEngineDemucsBtn.onclick = () => {
+        state.stemSeparation.engine = 'demucs_dnr';
+        syncSeparateAudioEnginesUI();
+      };
+    }
+    if (el.stemsOpenToolsBtn) el.stemsOpenToolsBtn.onclick = () => openToolsSetupModal();
+    if (el.stemsQuickDownloadBtn) {
+      el.stemsQuickDownloadBtn.onclick = () => startCinematicModelDownload(state.stemSeparation.engine || 'bandit_v2');
+    }
+    if (el.stemsSourceSelect) {
+      el.stemsSourceSelect.onchange = () => {
+        if (el.stemsSourceSelect.value) state.stemSeparation.uploadId = null;
+      };
+    }
+    if (el.stemsDropZone && el.stemsFileInput) {
+      el.stemsDropZone.onclick = () => el.stemsFileInput.click();
+      el.stemsFileInput.onchange = () => {
+        if (el.stemsFileInput.files?.[0]) {
+          uploadStemsAudioFile(el.stemsFileInput.files[0]);
+          el.stemsFileInput.value = '';
+        }
+      };
+      el.stemsDropZone.addEventListener('dragover', (e) => { e.preventDefault(); el.stemsDropZone.classList.add('drag-over'); });
+      el.stemsDropZone.addEventListener('dragleave', () => el.stemsDropZone.classList.remove('drag-over'));
+      el.stemsDropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        el.stemsDropZone.classList.remove('drag-over');
+        const f = e.dataTransfer?.files?.[0];
+        if (f) uploadStemsAudioFile(f);
+      });
+    }
+    if (el.runSeparateAudioBtn) el.runSeparateAudioBtn.onclick = runStemSeparationJob;
+    if (el.cancelSeparateAudioBtn) el.cancelSeparateAudioBtn.onclick = cancelStemSeparationJob;
+    if (el.stemsAbOrigBtn) {
+      el.stemsAbOrigBtn.onclick = () => {
+        state.stemSeparation.activeView = 'original';
+        applyStemsPreviewGains();
+        drawStemsCompositeWaveform();
+      };
+    }
+    if (el.stemsAbMixBtn) {
+      el.stemsAbMixBtn.onclick = () => {
+        state.stemSeparation.activeView = 'mix';
+        applyStemsPreviewGains();
+        drawStemsCompositeWaveform();
+      };
+    }
+    if (el.stemsRestartBtn) {
+      el.stemsRestartBtn.onclick = () => {
+        const s = state.stemSeparation;
+        for (const k of ['original', ...STEM_KEYS]) {
+          if (s.audios[k]) s.audios[k].currentTime = 0;
+        }
+        drawStemsCompositeWaveform();
+      };
+    }
+    if (el.stemsPlayPauseBtn) {
+      el.stemsPlayPauseBtn.onclick = async () => {
+        const s = state.stemSeparation;
+        const ref = s.audios.original;
+        if (!ref) return;
+        if (s.audioCtx?.state === 'suspended') await s.audioCtx.resume();
+        if (s.isPlaying) {
+          stopStemsPreviewPlayback(false);
+          drawStemsCompositeWaveform();
+          return;
+        }
+        const t = ref.currentTime || 0;
+        const plays = [];
+        for (const k of ['original', ...STEM_KEYS]) {
+          if (s.audios[k]) {
+            s.audios[k].currentTime = t;
+            plays.push(s.audios[k].play().catch(() => {}));
+          }
+        }
+        applyStemsPreviewGains();
+        s.isPlaying = true;
+        if (el.stemsPlayPauseIcon) el.stemsPlayPauseIcon.textContent = 'pause';
+        try { await Promise.all(plays); } catch {}
+        const tick = () => {
+          if (!state.stemSeparation.isPlaying) return;
+          const rEl = state.stemSeparation.audios.original;
+          if (rEl) {
+            for (const k of STEM_KEYS) {
+              const a = state.stemSeparation.audios[k];
+              if (a && Math.abs(a.currentTime - rEl.currentTime) > 0.04) a.currentTime = rEl.currentTime;
+            }
+          }
+          drawStemsCompositeWaveform();
+          state.stemSeparation.rafId = requestAnimationFrame(tick);
+        };
+        state.stemSeparation.rafId = requestAnimationFrame(tick);
+      };
+    }
+    if (el.stemsWaveformCanvas) {
+      el.stemsWaveformCanvas.onclick = (e) => {
+        const s = state.stemSeparation;
+        const ref = s.audios.original;
+        if (!ref || !Number.isFinite(ref.duration) || ref.duration <= 0) return;
+        const rect = el.stemsWaveformCanvas.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        const t = frac * ref.duration;
+        for (const k of ['original', ...STEM_KEYS]) {
+          if (s.audios[k]) s.audios[k].currentTime = t;
+        }
+        drawStemsCompositeWaveform();
+      };
+    }
+    el.separateAudioModal?.querySelectorAll('.stems-preset-btn').forEach((btn) => {
+      btn.onclick = () => applyStemsPreset(btn.dataset.preset);
+    });
+    const stemUiMap = [
+      ['dialogue', el.stemSoloDialogueBtn, el.stemMuteDialogueBtn, el.stemGainDialogueRange, el.stemDownloadDialogueBtn],
+      ['music', el.stemSoloMusicBtn, el.stemMuteMusicBtn, el.stemGainMusicRange, el.stemDownloadMusicBtn],
+      ['sfx', el.stemSoloSfxBtn, el.stemMuteSfxBtn, el.stemGainSfxRange, el.stemDownloadSfxBtn],
+    ];
+    for (const [sk, soloBtn, muteBtn, gainRange, dlBtn] of stemUiMap) {
+      if (soloBtn) {
+        soloBtn.onclick = () => {
+          state.stemSeparation.mix[sk].solo = !state.stemSeparation.mix[sk].solo;
+          syncStemsMixerUI();
+          drawStemsCompositeWaveform();
+        };
+      }
+      if (muteBtn) {
+        muteBtn.onclick = () => {
+          state.stemSeparation.mix[sk].muted = !state.stemSeparation.mix[sk].muted;
+          if (state.stemSeparation.mix[sk].muted) state.stemSeparation.mix[sk].solo = false;
+          syncStemsMixerUI();
+          drawStemsCompositeWaveform();
+        };
+      }
+      if (gainRange) {
+        gainRange.addEventListener('input', () => {
+          state.stemSeparation.mix[sk].gainDb = Number(gainRange.value || 0);
+          syncStemsMixerUI();
+        });
+      }
+      if (dlBtn) dlBtn.onclick = () => downloadSeparatedStem(sk);
+    }
+    if (el.stemsDownloadMixBtn) el.stemsDownloadMixBtn.onclick = downloadSeparatedMix;
+    if (el.stemsAddMixSourceBtn) el.stemsAddMixSourceBtn.onclick = () => applySeparatedAudioToProject('add_mix_source');
+    if (el.stemsApplyMixTimelineBtn) el.stemsApplyMixTimelineBtn.onclick = () => applySeparatedAudioToProject('replace_timeline_clip');
+    if (el.stemsAddStemsSourcesBtn) el.stemsAddStemsSourcesBtn.onclick = () => applySeparatedAudioToProject('add_stems_sources');
+    if (el.stemsStackTimelineBtn) el.stemsStackTimelineBtn.onclick = () => applySeparatedAudioToProject('stack_timeline_stems');
+
     // Master Audio Studio Modal & A/B Bypass Transport
     if (el.masterAudioBtn) el.masterAudioBtn.onclick = () => openMasterAudioModal();
     if (el.masterOpenToolsLinkBtn) {
@@ -27414,7 +28544,41 @@
     }
     [
       el.masterStemVocalsRange, el.masterStemDrumsRange, el.masterStemBassRange, el.masterStemOtherRange,
+      el.masterStemDialogueRange, el.masterStemMusicRange, el.masterStemSfxRange,
     ].forEach((inp) => inp && inp.addEventListener('input', syncMasterSliderLabels));
+    if (el.masterStemModeMusic4Btn) {
+      el.masterStemModeMusic4Btn.onclick = () => {
+        state.mastering.stemMode = 'music4';
+        syncMasterToolAvailabilityUI();
+      };
+    }
+    if (el.masterStemModeCinematic3Btn) {
+      el.masterStemModeCinematic3Btn.onclick = () => {
+        state.mastering.stemMode = 'cinematic3';
+        syncMasterToolAvailabilityUI();
+      };
+    }
+    if (el.masterStemEngineSelect) {
+      el.masterStemEngineSelect.onchange = () => {
+        state.mastering.stemEngine = el.masterStemEngineSelect.value || 'auto';
+        syncMasterToolAvailabilityUI();
+      };
+    }
+    [
+      ['vocals', el.masterStemMuteVocalsBtn],
+      ['drums', el.masterStemMuteDrumsBtn],
+      ['bass', el.masterStemMuteBassBtn],
+      ['other', el.masterStemMuteOtherBtn],
+      ['dialogue', el.masterStemMuteDialogueBtn],
+      ['music', el.masterStemMuteMusicBtn],
+      ['sfx', el.masterStemMuteSfxBtn],
+    ].forEach(([k, btn]) => {
+      if (!btn) return;
+      btn.onclick = () => {
+        state.mastering.stemMutes[k] = !state.mastering.stemMutes[k];
+        syncMasterStemMuteUI();
+      };
+    });
     if (el.masterUseStemsCheck) el.masterUseStemsCheck.onchange = syncMasterToolAvailabilityUI;
     if (el.masterUseMatcheringCheck) el.masterUseMatcheringCheck.onchange = syncMasterToolAvailabilityUI;
     if (el.runMasterBtn) el.runMasterBtn.onclick = runMasterPipelineJob;
